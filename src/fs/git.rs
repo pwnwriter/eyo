@@ -1,4 +1,7 @@
-use std::path::Path;
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -7,6 +10,38 @@ pub enum Mark {
     Modified,
     /// Lines were removed just below this one.
     Removed,
+}
+
+/// Working-tree state of every changed path under `dir`, keyed by absolute
+/// path; `None` outside a repository.
+pub fn status(dir: &Path) -> Option<HashMap<PathBuf, &'static str>> {
+    let git = |args: &[&str]| {
+        let out = Command::new("git").arg("-C").arg(dir).args(args).stderr(Stdio::null()).output();
+        out.ok().filter(|o| o.status.success()).map(|o| o.stdout)
+    };
+    let top = git(&["rev-parse", "--show-toplevel"])?;
+    let top = PathBuf::from(String::from_utf8_lossy(&top).trim_end());
+    let out = git(&["status", "--porcelain=v1", "-z", "--ignored", "--", "."])?;
+
+    let mut map = HashMap::new();
+    let mut records = out.split(|&b| b == 0);
+    while let Some(record) = records.next() {
+        let [x, y, b' ', path @ ..] = record else { continue };
+        if matches!(x, b'R' | b'C') {
+            records.next();
+        }
+        let state = match (x, y) {
+            (b'?', _) => "untracked",
+            (b'!', _) => "ignored",
+            (b'U', _) | (_, b'U') => "conflicted",
+            (b'A', _) => "added",
+            (b'D', _) | (_, b'D') => "deleted",
+            (b'R', _) => "renamed",
+            _ => "modified",
+        };
+        map.insert(top.join(OsStr::from_bytes(path)), state);
+    }
+    Some(map)
 }
 
 /// Per-line change marks against `HEAD`, indexed from 0. Empty outside a repo.

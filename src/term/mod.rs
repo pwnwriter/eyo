@@ -1,4 +1,5 @@
 pub mod kitty;
+mod plain;
 mod probe;
 mod resume;
 mod screen;
@@ -9,6 +10,7 @@ use std::os::fd::AsFd;
 
 use rustix::termios;
 
+pub use plain::Plain;
 pub use probe::{Caps, probe};
 pub use resume::{Resume, program};
 pub use screen::Screen;

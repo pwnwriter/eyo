@@ -73,6 +73,15 @@ change bars, wrapped long lines, and search.
 Files that fit on screen are printed inline. `--paging always|never` overrides that. Piped output (`lx f | grep`)
 is the file's raw bytes, like `bat`.
 
+## For scripts and agents
+
+- `lx --json PATH…` prints one JSON object per entry (NDJSON): kind, size, item count, line count, image size, git state, tags and more. It runs in parallel and never waits on the terminal.
+- Piped output never contains escape sequences: `lx -l | cat` stays aligned, and `lx file` in a pipe is the raw bytes.
+- Exit codes are 0 for success, 1 for unreadable paths and 2 for usage errors. Messages suggest a fix: `lx: srx: no such file or directory (did you mean src?)`.
+- `lx --help-json` describes every flag, exit code, JSON field and environment variable.
+- `TERM=dumb`, `CI` or `LX_GRAPHICS=never` skip the terminal probe entirely.
+- [`skills/lx/SKILL.md`](skills/lx/SKILL.md) is a ready-made skill: copy it to `~/.claude/skills/lx/` and Claude Code knows how to use lx. [`AGENTS.md`](AGENTS.md) is for agents working on this repo.
+
 ## Look
 
 The theme follows your terminal's background colour, which lx reads with an OSC 11 query in the same round trip as the

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
-use clap::{Parser, ValueEnum};
+use clap::{CommandFactory, Parser, ValueEnum};
+use serde_json::{Value, json};
 
 use crate::fs::{Order, SortKey};
 
@@ -84,12 +85,20 @@ pub struct Cli {
     /// Plain text listing, no graphics.
     #[arg(long)]
     pub plain: bool,
+
+    /// One JSON object per entry (NDJSON), for scripts and agents.
+    #[arg(long, conflicts_with_all = ["interactive", "look", "cat", "list", "group"])]
+    pub json: bool,
+
+    /// Describe every flag, exit code and JSON field as JSON, then exit.
+    #[arg(long)]
+    pub help_json: bool,
 }
 
 impl Cli {
     pub fn wants_cat(&self) -> bool {
         self.cat
-            || (!self.list && !self.look && !self.group && !self.interactive)
+            || (!self.list && !self.look && !self.group && !self.interactive && !self.json)
                 && self.paths.iter().all(|p| p.is_file())
     }
 
@@ -101,6 +110,59 @@ impl Cli {
         };
         Order { key, reverse: self.reverse }
     }
+}
+
+/// Everything an agent needs to drive lx, from `--help-json`.
+pub fn schema() -> Value {
+    let cmd = Cli::command();
+    let flags: Vec<Value> = cmd
+        .get_arguments()
+        .filter(|a| !a.is_hide_set())
+        .map(|a| {
+            json!({
+                "name": a.get_id().as_str(),
+                "long": a.get_long().map(|l| format!("--{l}")),
+                "short": a.get_short().map(|s| format!("-{s}")),
+                "help": a.get_help().map(ToString::to_string),
+                "takes_value": a.get_action().takes_values(),
+                "values": a.get_possible_values().iter().map(|v| v.get_name()).collect::<Vec<_>>(),
+                "default": a.get_default_values().iter().map(|v| v.to_string_lossy()).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    json!({
+        "name": cmd.get_name(),
+        "version": cmd.get_version(),
+        "about": cmd.get_about().map(ToString::to_string),
+        "flags": flags,
+        "exit_codes": {
+            "0": "success",
+            "1": "some paths could not be read (each one is reported on stderr)",
+            "2": "usage error or failure",
+        },
+        "json_fields": {
+            "path": "path as given or joined to the listed folder",
+            "name": "file name",
+            "kind": "folder | image | vector | code | text | pdf | video | audio | archive | executable | binary | empty | broken-link",
+            "type": "Finder-style description, e.g. \"Rust source\"",
+            "size": "bytes (files only)",
+            "items": "entries inside (folders only)",
+            "modified": "RFC 3339, UTC",
+            "hidden": "name starts with a dot",
+            "symlink": "present and true for symbolic links",
+            "executable": "present and true for executables",
+            "lines": "line count (text files up to 8 MiB)",
+            "width": "pixels (raster images)",
+            "height": "pixels (raster images)",
+            "git": "clean | modified | added | deleted | renamed | untracked | ignored | conflicted (inside a repository)",
+            "tags": "freedesktop tags (user.xdg.tags)",
+        },
+        "environment": {
+            "LX_GRAPHICS": "auto | always | never: default for --graphics",
+            "TERM=dumb, CI": "skip the terminal probe; text only",
+            "OSC7577_TOKEN": "set by the terminal: lx -i registers how to resume after a restart",
+        },
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

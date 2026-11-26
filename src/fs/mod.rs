@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 pub use cache::Cache;
 pub use entry::Entry;
 pub use kind::Kind;
-pub use path::pretty;
+pub use path::{explain, pretty};
 pub use sort::{Order, SortKey, natural};
 
 /// A listed directory, or the loose files named on the command line.
@@ -26,7 +26,7 @@ impl Group {
         let mut loose = Vec::new();
         let mut dirs = Vec::new();
         let mut fail = |path: &Path, e: std::io::Error| {
-            eprintln!("lx: {}: {e}", path.display());
+            eprintln!("lx: {}", explain(path, &e));
             ok = false;
         };
 

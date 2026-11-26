@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::cli::{Cli, ThemeArg, Transfer, When};
-use crate::fs::{Cache, Group};
-use crate::term::{self, Caps, Geometry};
+use crate::fs::{self, Cache, Group};
+use crate::term::{self, Caps, Geometry, Plain};
 use crate::tui;
 use crate::ui::theme::{self, Mode};
 use crate::view::{self, Ctx, Layout, Medium, Thumbs};
@@ -23,6 +23,18 @@ pub fn run(cli: &Cli) -> ExitCode {
 }
 
 fn execute(cli: &Cli, resume: Option<term::Resume>) -> io::Result<bool> {
+    if cli.help_json {
+        writeln!(io::stdout().lock(), "{:#}", crate::cli::schema())?;
+        return Ok(true);
+    }
+    if cli.json {
+        let (groups, ok) = Group::collect(&cli.paths, cli.all, cli.order());
+        let mut out = BufWriter::with_capacity(1 << 16, io::stdout().lock());
+        view::json::groups(&mut out, &groups, cli.all)?;
+        out.flush()?;
+        return Ok(ok);
+    }
+
     let tty = io::stdout().is_terminal();
     let caps = probe(cli, tty);
     theme::init(mode(cli.theme, caps), caps.background);
@@ -32,6 +44,10 @@ fn execute(cli: &Cli, resume: Option<term::Resume>) -> io::Result<bool> {
     let ctx = Ctx { geo: Geometry::detect(), thumbs: Thumbs { cache, medium }, all: cli.all, tty };
     if cli.interactive {
         let start = cli.paths.first().map_or(Path::new("."), PathBuf::as_path);
+        if let Err(e) = start.metadata() {
+            eprintln!("lx: {}", fs::explain(start, &e));
+            return Ok(false);
+        }
         tui::run(start, &ctx, cli.cwd_file.as_deref(), resume)?;
         return Ok(true);
     }
@@ -39,7 +55,9 @@ fn execute(cli: &Cli, resume: Option<term::Resume>) -> io::Result<bool> {
         return view::cat::paths(&cli.paths, &ctx, cli.paging);
     }
 
-    let mut out = BufWriter::with_capacity(1 << 16, io::stdout().lock());
+    let stdout = io::stdout().lock();
+    let sink: Box<dyn Write> = if tty { Box::new(stdout) } else { Box::new(Plain::new(stdout)) };
+    let mut out = BufWriter::with_capacity(1 << 16, sink);
     let ok = if cli.look {
         view::look::paths(&mut out, &cli.paths, &ctx)?
     } else {
@@ -59,13 +77,30 @@ fn execute(cli: &Cli, resume: Option<term::Resume>) -> io::Result<bool> {
 }
 
 fn probe(cli: &Cli, tty: bool) -> Caps {
-    match (cli.graphics, tty && !cli.plain) {
+    match (graphics(cli.graphics), tty && !cli.plain) {
         (When::Never, _) | (When::Auto, false) => Caps::default(),
         (When::Auto, true) => term::probe(),
         (When::Always, interactive) => {
             Caps { graphics: true, ..if interactive { term::probe() } else { Caps::default() } }
         }
     }
+}
+
+/// `--graphics`, else `$LX_GRAPHICS`; dumb terminals and CI never get probed,
+/// so nothing ever waits on a reply that will not come.
+fn graphics(flag: When) -> When {
+    use clap::ValueEnum;
+    let env = |k| std::env::var(k).ok().filter(|v| !v.is_empty());
+    if flag != When::Auto {
+        return flag;
+    }
+    if let Some(w) = env("LX_GRAPHICS").and_then(|v| When::from_str(&v, true).ok()) {
+        return w;
+    }
+    if env("TERM").as_deref() == Some("dumb") || env("CI").is_some() {
+        return When::Never;
+    }
+    When::Auto
 }
 
 fn mode(theme: ThemeArg, caps: Caps) -> Mode {

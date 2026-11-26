@@ -1,5 +1,6 @@
 pub mod cat;
 pub mod grid;
+pub mod json;
 pub mod list;
 pub mod look;
 mod plain;

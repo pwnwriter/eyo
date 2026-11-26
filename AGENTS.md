@@ -1,0 +1,28 @@
+# Working on lx
+
+Rust 2024, stable ≥ 1.100. `nix develop` gives the toolchain plus clippy, nextest and the optional previewers.
+
+```sh
+cargo test                       # unit tests; all must pass
+cargo clippy --all-targets       # must be warning-free
+cargo fmt                        # rustfmt.toml: max_width 100, small heuristics Max
+nix build                        # the flake must keep building (git add new files first)
+```
+
+## Layout
+
+- `main.rs` dispatches to `app::run`, which probes the terminal once and picks a view.
+- `cli.rs`: flags (clap derive) and `schema()` behind `--help-json`. Keep `schema()` in sync when adding JSON fields or environment variables.
+- `fs/`: entries, kinds, sorting, the thumbnail cache, git (`marks` for line bars, `status` for JSON), archives, `explain` for error messages.
+- `term/`: geometry, the one-round-trip probe, kitty graphics, the alternate screen, `Plain` (strips escapes for pipes), OSC 7577 `Resume`.
+- `render/`: thumbnails drawn with tiny-skia, plus syntect highlighting.
+- `view/`: grid, list, Quick Look, cat, plain and json output.
+- `viewer.rs`: the full-screen reader. `tui/`: the `lx -i` file manager (state, tabs, keys, mouse, draw, ops).
+
+## Conventions
+
+- Small modules and few comments. A doc comment says why, not what.
+- Parallel work goes through rayon; the main thread writes output in order.
+- Never block on the terminal without a deadline. Never print escape sequences into a pipe (`Plain` handles this for views).
+- Errors that reach users go through `fs::explain`.
+- No commits unless asked.

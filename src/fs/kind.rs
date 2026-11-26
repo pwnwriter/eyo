@@ -57,6 +57,25 @@ impl Kind {
         matches!(self, Self::Image | Self::Code | Self::Prose | Self::Pdf | Self::Video)
     }
 
+    /// Stable lowercase name, for JSON.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Folder => "folder",
+            Self::Image => "image",
+            Self::Vector => "vector",
+            Self::Code => "code",
+            Self::Prose => "text",
+            Self::Pdf => "pdf",
+            Self::Video => "video",
+            Self::Audio => "audio",
+            Self::Archive => "archive",
+            Self::Executable => "executable",
+            Self::Binary => "binary",
+            Self::Empty => "empty",
+            Self::Missing => "broken-link",
+        }
+    }
+
     /// Finder's "group by kind" section, in display order.
     pub fn group(self) -> (u8, &'static str) {
         match self {

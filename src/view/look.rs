@@ -20,8 +20,8 @@ const MAX_LINES: usize = 30;
 pub fn paths(out: &mut impl Write, paths: &[PathBuf], ctx: &Ctx) -> io::Result<bool> {
     let mut ok = true;
     for path in paths {
-        if path.symlink_metadata().is_err() {
-            eprintln!("lx: {}: no such file or directory", path.display());
+        if let Err(e) = path.symlink_metadata() {
+            eprintln!("lx: {}", fs::explain(path, &e));
             ok = false;
             continue;
         }
