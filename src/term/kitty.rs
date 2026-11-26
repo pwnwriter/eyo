@@ -1,0 +1,85 @@
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
+
+/// How a PNG reaches the terminal.
+#[derive(Clone, Copy)]
+pub enum Source<'a> {
+    /// A file the terminal reads and keeps (our cache).
+    File(&'a Path),
+    /// A temp file the terminal reads and then deletes.
+    TempFile(&'a Path),
+    /// Bytes streamed inline over the tty.
+    Inline(&'a [u8]),
+}
+
+/// Transmit and display in one go, scaled into `cols`×`rows` cells. The
+/// cursor stays put, so a row of tiles can be laid down in one pass.
+pub fn place(out: &mut impl Write, src: Source, cols: u16, rows: u16) -> io::Result<()> {
+    send(out, &format!("a=T,f=100,c={cols},r={rows},C=1,q=2"), src)
+}
+
+/// Upload an image under `id` without showing it.
+pub fn transmit(out: &mut impl Write, id: u32, src: Source) -> io::Result<()> {
+    send(out, &format!("a=t,f=100,i={id},q=2"), src)
+}
+
+/// Show an uploaded image at the cursor.
+pub fn put(out: &mut impl Write, id: u32, cols: u16, rows: u16) -> io::Result<()> {
+    write!(out, "\x1b_Ga=p,i={id},c={cols},r={rows},C=1,q=2\x1b\\")
+}
+
+/// Remove every placement, keeping uploaded images for reuse.
+pub fn clear(out: &mut impl Write) -> io::Result<()> {
+    out.write_all(b"\x1b_Ga=d,d=a,q=2\x1b\\")
+}
+
+/// Remove placements and free the images behind them.
+pub fn free(out: &mut impl Write) -> io::Result<()> {
+    out.write_all(b"\x1b_Ga=d,d=A,q=2\x1b\\")
+}
+
+fn send(out: &mut impl Write, keys: &str, src: Source) -> io::Result<()> {
+    match src {
+        Source::File(p) | Source::TempFile(p) => {
+            let medium = if matches!(src, Source::File(_)) { 'f' } else { 't' };
+            let path = B64.encode(p.as_os_str().as_encoded_bytes());
+            write!(out, "\x1b_G{keys},t={medium};{path}\x1b\\")
+        }
+        Source::Inline(png) => {
+            // At most 4096 bytes of base64 per escape.
+            let mut chunks = png.chunks(3072).peekable();
+            let mut encoded = String::with_capacity(4096);
+            let mut first = true;
+            while let Some(chunk) = chunks.next() {
+                let more = u8::from(chunks.peek().is_some());
+                encoded.clear();
+                B64.encode_string(chunk, &mut encoded);
+                if std::mem::take(&mut first) {
+                    write!(out, "\x1b_G{keys},t=d,m={more};{encoded}\x1b\\")?;
+                } else {
+                    write!(out, "\x1b_Gm={more};{encoded}\x1b\\")?;
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Where temp files the terminal will delete live: shared memory if we can.
+static TEMP_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
+    let shm = Path::new("/dev/shm");
+    if shm.is_dir() { shm.to_path_buf() } else { std::env::temp_dir() }
+});
+
+/// A unique temp path. Terminals only delete `t=t` files whose path contains
+/// `tty-graphics-protocol`, so that's part of the name.
+pub fn temp_path(tag: &str) -> PathBuf {
+    static SEQ: AtomicU32 = AtomicU32::new(0);
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    TEMP_DIR.join(format!("lx-tty-graphics-protocol-{}-{tag}-{n}.png", std::process::id()))
+}
