@@ -76,7 +76,7 @@ fn contents(out: &mut impl Write, entry: &Entry, cols: usize) -> io::Result<()> 
     let total: u64 = items.iter().map(|i| i.size).sum();
     writeln!(
         out,
-        "  {bold}{}{reset}  {subtle}{} · {} unpacked · lx -x to extract{reset}",
+        "  {bold}{}{reset}  {subtle}{} · {} unpacked · lx -i to browse{reset}",
         entry.name,
         fmt::count(files, "file"),
         fmt::size(total)

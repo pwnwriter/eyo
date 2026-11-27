@@ -47,7 +47,8 @@ fn one(out: &mut impl Write, root: &Path, cols: u16) -> io::Result<()> {
         fmt::size(total)
     )?;
 
-    let name_w = usize::from(cols).saturating_sub(BAR + 22).clamp(12, 48);
+    let longest = rows.iter().map(|r| r.0.width() + 1).max().unwrap_or(8);
+    let name_w = longest.clamp(8, usize::from(cols).saturating_sub(BAR + 22).max(12));
     for (name, dir, bytes) in &rows {
         let label = fmt::ellipsize(&format!("{name}{}", if *dir { "/" } else { "" }), name_w);
         let pad = name_w.saturating_sub(label.width());

@@ -19,11 +19,27 @@ pub fn image(canvas: &mut Pixmap, area: Rect, path: &Path) -> Result<()> {
 pub fn pdf(canvas: &mut Pixmap, area: Rect, path: &Path) -> Result<()> {
     let tool = PDFTOPPM.as_ref().context("pdftoppm not installed")?;
     let size = area.width().max(area.height()).ceil() as u32 * 2;
-    let png = run(Command::new(tool)
+    // Some pdftoppm versions take `-` as a file name when given -singlefile,
+    // and would drop a `-.png` wherever lx runs, so render to a private file.
+    static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let stem = std::env::temp_dir().join(format!("lx-pdf-{}-{n}", std::process::id()));
+    let status = Command::new(tool)
         .args(["-f", "1", "-l", "1", "-singlefile", "-png", "-scale-to"])
         .arg(size.to_string())
         .arg(path)
-        .arg("-"))?;
+        .arg(&stem)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if !status.success() {
+        bail!("pdftoppm failed");
+    }
+    let file = stem.with_extension("png");
+    let png = std::fs::read(&file);
+    let _ = std::fs::remove_file(&file);
+    let png = png?;
     let reader = ImageReader::new(Cursor::new(png)).with_guessed_format()?;
     paint(canvas, area, decode(reader)?, Frame::Page)
 }

@@ -146,7 +146,7 @@ pub fn info(entry: &Entry, all: bool, width: usize) -> Vec<String> {
         }
         let mode = meta.permissions().mode();
         row("Permissions", format!("{}  {:o}", fmt::permissions(mode), mode & 0o7777));
-        row("Owner", format!("{}:{}", meta.uid(), meta.gid()));
+        row("Owner", owner(meta.uid(), meta.gid()));
     }
     if entry.symlink
         && let Ok(target) = std::fs::read_link(&entry.path)
@@ -210,4 +210,25 @@ fn text_box(entry: &Entry, width: usize) -> io::Result<Vec<String>> {
     let rule = "─".repeat(inner.saturating_sub(footer.width()));
     out.push(format!("{edge}╰{rule}{reset}{}{footer}{reset}{edge}─╯{reset}", ansi::subtle()));
     Ok(out)
+}
+
+/// `pwn · users`, from /etc/passwd and /etc/group; the numbers if unknown.
+fn owner(uid: u32, gid: u32) -> String {
+    use std::collections::HashMap;
+    use std::sync::LazyLock;
+    fn names(file: &str) -> HashMap<u32, String> {
+        std::fs::read_to_string(file)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split(':');
+                let name = fields.next()?;
+                Some((fields.nth(1)?.parse().ok()?, name.to_owned()))
+            })
+            .collect()
+    }
+    static USERS: LazyLock<HashMap<u32, String>> = LazyLock::new(|| names("/etc/passwd"));
+    static GROUPS: LazyLock<HashMap<u32, String>> = LazyLock::new(|| names("/etc/group"));
+    let name = |map: &HashMap<u32, String>, id: u32| map.get(&id).cloned().unwrap_or(id.to_string());
+    format!("{} · {}", name(&USERS, uid), name(&GROUPS, gid))
 }

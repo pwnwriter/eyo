@@ -15,6 +15,8 @@
 [Features](#-what-it-replaces) · [File manager](#-file-manager-lx--i) · [Viewer](#-viewer-lx-filers) ·
 [Tools](#-small-tools) · [direnv](#-direnv-and-nix-direnv-built-in) · [Agents](#-for-scripts-and-agents) · [Install](#-nix)
 
+<img src="assets/manager.gif" alt="lx -i: moving through files with live previews, entering a folder, switching to the grid" width="860">
+
 </div>
 
 ---
@@ -28,6 +30,10 @@ and falls back to clean text everywhere else.
 nix run github:pwnwriter/lsx            # a Finder-style grid of the current folder
 nix run github:pwnwriter/lsx -- -i      # the file manager
 ```
+
+<p align="center">
+  <img src="assets/grid.png" alt="lx: a grid with folder icons and real thumbnails of a video, photos, a PDF page, code and an archive" width="900">
+</p>
 
 ## ✨ What it replaces
 
@@ -46,6 +52,17 @@ nix run github:pwnwriter/lsx -- -i      # the file manager
 | `lx --hook zsh` | direnv, nix-direnv     | `.envrc` loading with cached, GC-rooted Nix shells                             |
 | `lx --json`     | parsing `ls`           | One JSON object per file, with kind, size, line count, image size and git state |
 
+<table>
+<tr>
+<td><img src="assets/list.png" alt="lx -l: list view with icons, sizes, kinds and dates"></td>
+<td><img src="assets/light.png" alt="lx in a light terminal: the theme switches automatically"></td>
+</tr>
+<tr>
+<td align="center"><code>lx -l</code></td>
+<td align="center">the same grid in a light terminal</td>
+</tr>
+</table>
+
 > [!TIP]
 > The theme follows your terminal's background colour automatically, light or dark. lx asks the terminal in the same
 > round trip it uses to detect graphics support, so it costs nothing extra. `--theme light|dark` overrides it.
@@ -54,6 +71,10 @@ nix run github:pwnwriter/lsx -- -i      # the file manager
 
 A list with live thumbnails beside a large preview of whatever is selected: images, video frames, highlighted code,
 folder contents, **archive contents without unpacking** (zip, tar, `.tar.gz` `.xz` `.zst` `.bz2`) and Get Info.
+
+<p align="center">
+  <img src="assets/manager.png" alt="lx -i: the file list beside a large image preview and a Get Info panel" width="900">
+</p>
 
 - **Mouse and touch.** Click to select, then click the selected item again to open it. That makes a double-click work,
   and so does a second tap on a phone terminal (Termux, Blink). Breadcrumbs and tabs are clickable, and a middle click
@@ -124,6 +145,10 @@ action launch --type=tab --cwd=$FILE_PATH lx -i
 lx's own reader, not `less`. It has padding on every side, highlighting with bat's grammars and themes, git change
 bars, wrapped long lines and search. Highlighting only covers what you've scrolled to, so huge files open instantly.
 
+<p align="center">
+  <img src="assets/viewer.png" alt="lx viewer.rs: highlighted Rust in lx's own full-screen reader" width="860">
+</p>
+
 `j` `k` scroll · `Space` `b` page · `g` `G` top/bottom · `/` search, `n` `N` next/previous · `e` edit · `Tab` next
 file · `q` close
 
@@ -142,30 +167,20 @@ lx --hex app.bin   # hex dump
 ```
 
 <table>
-<tr><td>
-
-```
-  ~/lx/src  •
-  ├── app.rs  M  6.1 kB
-  ├── env/
-  │   ├── mod.rs  9.3 kB
-  │   └── nix.rs  3.7 kB
-  └── fs/  •
-      └── archive.rs  M  8.3 kB
-  7 folders · 55 files
-```
-
-</td><td>
-
-```
-  Language  Files   Lines  Blank
-  Rust         54   7,622    713  ████████▋ 72%
-  TOML          3   2,281    243  ██▋       21%
-  Markdown      3     336     82  ▍          3%
-  Nix           4     284     26  ▍          3%
-```
-
-</td></tr>
+<tr>
+<td width="40%" align="center"><img src="assets/tree.png" alt="lx -T: a tree with git marks and sizes"></td>
+<td width="60%" align="center"><img src="assets/du.png" alt="lx --du: disk usage with bars, largest first"></td>
+</tr>
+<tr>
+<td align="center"><code>lx -T</code></td>
+<td align="center"><code>lx --du</code></td>
+</tr>
+<tr>
+<td colspan="2" align="center"><img src="assets/stats.png" alt="lx --stats: lines of code per language" width="760"><br><code>lx --stats</code></td>
+</tr>
+<tr>
+<td colspan="2" align="center"><img src="assets/hex.png" alt="lx --hex: a coloured hex dump" width="720"><br><code>lx --hex</code></td>
+</tr>
 </table>
 
 - **`-T`** marks git changes (`M` modified, `?` new, `•` a folder with changes inside), and every name is a clickable
