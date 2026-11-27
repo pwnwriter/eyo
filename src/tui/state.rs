@@ -6,8 +6,37 @@ use crate::fs::{self, Entry, Order, SortKey};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pane {
+    Icons,
     List,
-    Grid,
+    Columns,
+    Gallery,
+}
+
+impl Pane {
+    pub const ALL: [Pane; 4] = [Pane::Icons, Pane::List, Pane::Columns, Pane::Gallery];
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Pane::Icons => "⊞",
+            Pane::List => "☰",
+            Pane::Columns => "▥",
+            Pane::Gallery => "▭",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Pane::Icons => "Icons",
+            Pane::List => "List",
+            Pane::Columns => "Columns",
+            Pane::Gallery => "Gallery",
+        }
+    }
+
+    pub fn next(self) -> Pane {
+        let i = Pane::ALL.iter().position(|&p| p == self).unwrap_or(0);
+        Pane::ALL[(i + 1) % Pane::ALL.len()]
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +51,8 @@ pub enum Prompt {
     Rename(String),
     Create(String),
     Trash,
+    /// Files dropped as pasted paths: copy them here?
+    Drop(Vec<PathBuf>),
 }
 
 pub struct State {
@@ -41,6 +72,9 @@ pub struct State {
     pub archives: Vec<(PathBuf, PathBuf)>,
     /// Where the cursor was in each directory we left.
     trail: HashMap<PathBuf, String>,
+    /// Folders to go back and forward to, like a browser.
+    back: Vec<PathBuf>,
+    ahead: Vec<PathBuf>,
 }
 
 impl State {
@@ -60,13 +94,15 @@ impl State {
             scroll: 0,
             hidden,
             order: Order { key: SortKey::Name, reverse: false },
-            pane: Pane::List,
+            pane: Pane::Columns,
             filter: String::new(),
             marked: BTreeSet::new(),
             prompt: None,
             message: None,
             archives: Vec::new(),
             trail: HashMap::new(),
+            back: Vec::new(),
+            ahead: Vec::new(),
         };
         state.cd(dir)?;
         if let Some(name) = focus {
@@ -81,8 +117,16 @@ impl State {
             self.trail.insert(self.dir.clone(), current.name.clone());
         }
         self.archives.retain(|(_, root)| dir.starts_with(root));
+        if !self.dir.as_os_str().is_empty() && self.dir != dir {
+            self.back.push(self.dir.clone());
+            if self.back.len() > 200 {
+                self.back.remove(0);
+            }
+            self.ahead.clear();
+        }
         self.dir = dir;
         self.entries = entries;
+        self.visible.clear();
         self.filter.clear();
         self.cursor = 0;
         self.scroll = 0;
@@ -91,6 +135,34 @@ impl State {
             self.focus(&name);
         }
         Ok(())
+    }
+
+    /// The folder before this one, like a browser's back button.
+    pub fn go_back(&mut self) -> io::Result<()> {
+        self.travel(true)
+    }
+
+    pub fn go_forward(&mut self) -> io::Result<()> {
+        self.travel(false)
+    }
+
+    pub fn can_go(&self, back: bool) -> bool {
+        if back { !self.back.is_empty() } else { !self.ahead.is_empty() }
+    }
+
+    fn travel(&mut self, back: bool) -> io::Result<()> {
+        let stack = if back { &mut self.back } else { &mut self.ahead };
+        let Some(dir) = stack.pop() else { return Ok(()) };
+        // `cd` records a plain visit; put both stacks back as travel leaves them.
+        let (mut back_stack, mut ahead_stack) =
+            (std::mem::take(&mut self.back), std::mem::take(&mut self.ahead));
+        let here = self.dir.clone();
+        let result = self.cd(dir);
+        if result.is_ok() {
+            if back { ahead_stack.push(here) } else { back_stack.push(here) }
+        }
+        (self.back, self.ahead) = (back_stack, ahead_stack);
+        result
     }
 
     /// Browse an archive as a folder, once it is unpacked into the cache.
@@ -170,7 +242,9 @@ impl State {
     }
 
     pub fn current(&self) -> Option<&Entry> {
-        self.visible.get(self.cursor).map(|&i| &self.entries[i])
+        // `get` twice: while entries are being replaced, `visible` may still
+        // point into the old list.
+        self.visible.get(self.cursor).and_then(|&i| self.entries.get(i))
     }
 
     pub fn step(&mut self, by: isize) {
@@ -224,8 +298,8 @@ impl State {
 mod tests {
     use super::*;
 
-    fn tree() -> PathBuf {
-        let root = std::env::temp_dir().join(format!("eyo-state-{}", std::process::id()));
+    fn tree(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("eyo-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for dir in ["alpha/inner", "beta"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
@@ -238,7 +312,7 @@ mod tests {
 
     #[test]
     fn navigates_like_finder() {
-        let root = tree();
+        let root = tree("finder");
         let mut state = State::open(&root, false).unwrap();
         let names: Vec<_> = state.entries().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["alpha", "beta", "img2.png", "img10.png", "notes.md"]);
@@ -264,6 +338,28 @@ mod tests {
         state.step(1);
         state.toggle_mark();
         assert_eq!(state.targets().len(), 2);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn goes_back_and_forward_like_a_browser() {
+        let root = tree("history");
+        let mut state = State::open(&root, false).unwrap();
+        assert!(!state.can_go(true) && !state.can_go(false));
+        state.cd(root.join("alpha")).unwrap();
+        state.cd(root.join("alpha/inner")).unwrap();
+        state.go_back().unwrap();
+        assert_eq!(state.dir, root.join("alpha"));
+        state.go_back().unwrap();
+        assert_eq!(state.dir, root);
+        assert!(!state.can_go(true));
+        state.go_forward().unwrap();
+        assert_eq!(state.dir, root.join("alpha"));
+        // Going somewhere new forgets the way forward.
+        state.cd(root.join("beta")).unwrap();
+        assert!(!state.can_go(false));
+        state.go_back().unwrap();
+        assert_eq!(state.dir, root.join("alpha"));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

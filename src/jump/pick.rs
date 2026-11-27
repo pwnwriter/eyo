@@ -232,8 +232,8 @@ mod tests {
 
     #[test]
     fn marks_matches() {
-        let m = marks(&["src".into()], "~/lx/src");
+        let m = marks(&["src".into()], "~/eyo/src");
         assert_eq!(m.iter().filter(|&&b| b).count(), 3);
-        assert!(m[5] && m[7] && !m[4]);
+        assert!(m[6] && m[8] && !m[5]);
     }
 }

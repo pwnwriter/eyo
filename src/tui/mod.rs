@@ -1,4 +1,5 @@
 mod clipboard;
+mod dnd;
 mod draw;
 mod images;
 mod keys;
@@ -16,13 +17,15 @@ use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
 
+use self::dnd::Dnd;
 use self::images::Images;
 use self::keys::{Action, Edit};
 use self::preview::Previews;
 use self::state::{Clip, Pane, Prompt, State};
 use self::tabs::Tabs;
-use crate::fs::{Entry, Kind, archive};
+use crate::fs::{Entry, Kind, SortKey, archive};
 use crate::render::highlight;
+use crate::term::input::{Input, Reader};
 use crate::term::{self, Geometry, Resume, Screen};
 use crate::ui::fmt;
 use crate::view::{Ctx, summary};
@@ -37,6 +40,113 @@ pub struct Ui {
     crumbs: Vec<(u16, u16, PathBuf)>,
     tabs: Vec<(u16, u16)>,
     opening: Option<Opening>,
+    dnd: Dnd,
+    /// The selected item a press landed on: released there, it opens.
+    pressed: Option<usize>,
+    /// The item under the last left press: what a drag gesture carries.
+    grabbed: Option<usize>,
+    /// Toolbar and action-bar buttons from the last frame: (row, from, to, what).
+    buttons: Vec<(u16, u16, u16, Tap)>,
+    /// The row the tab bar is on.
+    tab_row: u16,
+    /// Select mode: a tap marks instead of opening, as on a phone.
+    selecting: bool,
+    /// The parent folder's listing for the Columns view.
+    parent: Option<(PathBuf, bool, Vec<Entry>)>,
+}
+
+/// What a toolbar or action-bar button does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Tap {
+    Back,
+    Forward,
+    View(Pane),
+    Sort(SortKey),
+    Select,
+    Done,
+    Go(PathBuf),
+    Act(Action),
+    /// Yes or No to the prompt on the status row.
+    Answer(bool),
+}
+
+impl Ui {
+    /// Turn drag and drop and bracketed paste on (or off, before handing the
+    /// terminal to the reader, an editor, or the shell).
+    fn interact(&mut self, screen: &mut Screen, on: bool) -> io::Result<()> {
+        if on {
+            self.dnd.start();
+            screen.out.write_all(b"\x1b[?2004h")?;
+        } else {
+            self.dnd.stop();
+            screen.out.write_all(b"\x1b[?2004l")?;
+        }
+        screen.out.write_all(&self.dnd.take_output())?;
+        screen.out.flush()
+    }
+
+    /// Send what drag and drop has queued and bring its news to the screen;
+    /// true when the screen should be redrawn.
+    fn flush_dnd(&mut self, state: &mut State, screen: &mut Screen) -> io::Result<bool> {
+        self.dnd.pump();
+        let out = self.dnd.take_output();
+        if !out.is_empty() {
+            screen.out.write_all(&out)?;
+            screen.out.flush()?;
+        }
+        let mut redraw = std::mem::take(&mut self.dnd.redraw);
+        if self.dnd.message != state.message && self.dnd.message.is_some() {
+            state.message = self.dnd.message.clone();
+            redraw = true;
+        }
+        if std::mem::take(&mut self.dnd.changed) {
+            refresh(state, self, screen)?;
+            redraw = true;
+        }
+        Ok(redraw)
+    }
+}
+
+/// A drag-and-drop message from the terminal.
+fn dragged(cmd: term::input::Dnd, state: &mut State, ui: &mut Ui) {
+    let (row, col) =
+        (u16::try_from(cmd.y).unwrap_or(u16::MAX), u16::try_from(cmd.x).unwrap_or(u16::MAX));
+    // A drag gesture is reported where the pointer is once it has moved far
+    // enough; what it carries is the item the press landed on.
+    let index = if cmd.t == b'o' {
+        ui.pressed = None;
+        ui.grabbed.take()
+    } else {
+        ui.entry_at(row, col, state.scroll, state.len())
+    };
+    let at = index.and_then(|i| state.entries().nth(i)).map(|e| (e.path.clone(), e.is_dir()));
+    let hovering = ui.dnd.hover.is_some();
+    let here = dnd::Here { at, marked: &state.marked, dir: &state.dir };
+    ui.dnd.handle(cmd, &here);
+    if hovering && ui.dnd.hover.is_none() && ui.dnd.message.is_none() {
+        state.message = None;
+    }
+}
+
+/// Pasted text goes into the prompt being typed; otherwise it is files
+/// dropped on a terminal without the protocol, which arrive as pasted paths.
+fn pasted(text: &str, state: &mut State) {
+    let line: String =
+        text.lines().next().unwrap_or("").chars().filter(|c| !c.is_control()).collect();
+    match &mut state.prompt {
+        Some(Prompt::Filter(t)) => {
+            t.push_str(&line);
+            state.filter.clone_from(t);
+            state.arrange();
+            return;
+        }
+        Some(Prompt::Rename(t) | Prompt::Create(t)) => return t.push_str(&line),
+        _ => {}
+    }
+    let paths: Vec<PathBuf> = dnd::pasted_paths(text).into_iter().filter(|p| p.exists()).collect();
+    if !paths.is_empty() {
+        state.prompt = Some(Prompt::Drop(paths));
+    }
 }
 
 /// An archive being unpacked in the background, so a big one never freezes
@@ -75,9 +185,20 @@ pub enum Hit {
     #[default]
     None,
     List {
+        left: u16,
         width: u16,
         top: u16,
         height: u16,
+    },
+    /// Gallery's filmstrip: `count` thumbnails from entry `first`.
+    Strip {
+        top: u16,
+        left: u16,
+        tile: u16,
+        pitch: u16,
+        rows: u16,
+        first: usize,
+        count: usize,
     },
     Grid {
         top: u16,
@@ -102,14 +223,27 @@ impl Ui {
             .map(|(.., path)| path.clone())
     }
 
+    fn button_at(&self, row: u16, col: u16) -> Option<Tap> {
+        let hit =
+            self.buttons.iter().find(|(r, from, to, _)| *r == row && (*from..*to).contains(&col));
+        hit.map(|(.., tap)| tap.clone())
+    }
+
     fn tab_at(&self, row: u16, col: u16) -> Option<usize> {
-        (row == 0).then(|| self.tabs.iter().position(|(from, to)| (*from..*to).contains(&col)))?
+        (row == self.tab_row)
+            .then(|| self.tabs.iter().position(|(from, to)| (*from..*to).contains(&col)))?
     }
 
     fn entry_at(&self, row: u16, col: u16, scroll: usize, len: usize) -> Option<usize> {
         let index = match self.layout {
-            Hit::List { width, top, height } => (col < width && (top..top + height).contains(&row))
-                .then(|| scroll + usize::from(row - top)),
+            Hit::List { left, width, top, height } => ((left..left + width).contains(&col)
+                && (top..top + height).contains(&row))
+            .then(|| scroll + usize::from(row - top)),
+            Hit::Strip { top, left, tile, pitch, rows, first, count } => {
+                let (y, x) = (row.checked_sub(top)?, col.checked_sub(left)?);
+                let slot = usize::from(x / pitch);
+                (y < rows && x % pitch < tile && slot < count).then_some(first + slot)
+            }
             Hit::Grid { top, left, tile, pitch, tile_h, label_h, per_row } => {
                 let (y, x) = (row.checked_sub(top)?, col.checked_sub(left)?);
                 let slot = usize::from(x / pitch);
@@ -141,7 +275,16 @@ pub fn run(
         layout: Hit::None,
         crumbs: Vec::new(),
         tabs: Vec::new(),
+        dnd: Dnd::default(),
+        pressed: None,
+        grabbed: None,
+        buttons: Vec::new(),
+        tab_row: 1,
+        selecting: false,
+        parent: None,
     };
+    let mut input = Reader::new();
+    ui.interact(&mut screen, true)?;
 
     let cd = rayon::in_place_scope(|scope| -> io::Result<bool> {
         let mut frame = Vec::with_capacity(64 << 10);
@@ -156,46 +299,71 @@ pub fn run(
             screen.out.flush()?;
 
             loop {
-                if event::poll(Duration::from_millis(16))? {
+                // Bytes of our own to send keep the loop turning.
+                let wait =
+                    if ui.dnd.sending() { Duration::ZERO } else { Duration::from_millis(16) };
+                if input.poll(wait)? {
                     // Take every event already waiting before drawing again:
                     // a held key moves the cursor at full speed, and frames
                     // never queue up behind it.
                     let started = std::time::Instant::now();
+                    let mut redraw = false;
                     loop {
-                        let quit = match event::read()? {
-                            Event::Key(key) if key.kind != KeyEventKind::Release => {
+                        let event = input.read()?;
+                        // Drag-and-drop data streams in without redrawing.
+                        redraw |= !matches!(event, Input::Dnd(_));
+                        let quit = match event {
+                            Input::Event(Event::Key(key)) if key.kind != KeyEventKind::Release => {
                                 handle(key, &mut tabs, &mut ui, &mut screen)?
                             }
-                            Event::Mouse(m) => mouse(m, &mut tabs, &mut ui, &mut screen)?,
-                            Event::Resize(..) => {
-                                settle_resize()?;
+                            Input::Event(Event::Mouse(m)) => {
+                                mouse(m, &mut tabs, &mut ui, &mut screen)?
+                            }
+                            Input::Event(Event::Resize(..)) => {
+                                // A window drag sends a burst of resizes: redraw
+                                // once it settles, keeping whatever else came.
+                                input.settle_resize(Duration::from_millis(40))?;
                                 ui.images.hide(&mut screen.out)?;
                                 ui.geo = Geometry::detect();
                                 ui.previews.invalidate();
                                 None
                             }
-                            _ => None,
+                            Input::Dnd(cmd) => {
+                                dragged(cmd, tabs.current(), &mut ui);
+                                None
+                            }
+                            Input::Paste(text) => {
+                                pasted(&text, tabs.current());
+                                None
+                            }
+                            Input::Event(_) => None,
                         };
                         if let Some(cd) = quit {
                             return Ok(cd);
                         }
                         if started.elapsed() > Duration::from_millis(12)
-                            || !event::poll(Duration::ZERO)?
+                            || !input.poll(Duration::ZERO)?
                         {
                             break;
                         }
                     }
-                    break;
+                    redraw |= ui.flush_dnd(tabs.current(), &mut screen)?;
+                    if redraw {
+                        break;
+                    }
+                    continue;
                 }
                 let images = ui.images.collect();
                 let opened = ui.opened(tabs.current());
-                if ui.previews.collect() | images | opened {
+                let moved = ui.flush_dnd(tabs.current(), &mut screen)?;
+                if ui.previews.collect() | images | opened | moved {
                     break;
                 }
             }
         }
     })?;
 
+    ui.interact(&mut screen, false)?;
     if let Some(resume) = &mut resume {
         resume.clear(&mut screen.out)?;
     }
@@ -220,17 +388,6 @@ fn resume_command(state: &State) -> (Vec<String>, PathBuf) {
     (argv, dir.to_path_buf())
 }
 
-/// A window drag sends a burst of resizes: wait for it to settle, then
-/// redraw once at the final size.
-fn settle_resize() -> io::Result<()> {
-    while event::poll(Duration::from_millis(40))? {
-        if !matches!(event::read()?, Event::Resize(..)) {
-            break;
-        }
-    }
-    Ok(())
-}
-
 /// Tap-friendly: a click selects, a click on the selection opens it (so a
 /// double-click works, and so does a phone's single tap). A middle click opens
 /// a folder in a new tab or closes a tab.
@@ -241,6 +398,12 @@ fn mouse(
     screen: &mut Screen,
 ) -> io::Result<Option<bool>> {
     let (row, col) = (m.row, m.column);
+    if m.kind == MouseEventKind::Down(MouseButton::Left)
+        && let Some(tap) = ui.button_at(row, col)
+    {
+        tabs.current().message = None;
+        return tapped(tap, tabs.current(), ui, screen);
+    }
     if let Some(i) = ui.tab_at(row, col) {
         match m.kind {
             MouseEventKind::Down(MouseButton::Left) => tabs.select(i),
@@ -251,7 +414,11 @@ fn mouse(
     }
     let state = tabs.current();
     let hit = ui.entry_at(row, col, state.scroll, state.len());
-    let step = if state.pane == Pane::Grid { ui.per_row as isize } else { 3 };
+    let step = match state.pane {
+        Pane::Icons => ui.per_row as isize,
+        Pane::Gallery => 1,
+        Pane::List | Pane::Columns => 3,
+    };
     match (m.kind, hit) {
         (MouseEventKind::ScrollDown, _) => state.step(step),
         (MouseEventKind::ScrollUp, _) => state.step(-step),
@@ -260,10 +427,28 @@ fn mouse(
                 state.cd(target)?;
             }
         }
-        (MouseEventKind::Down(MouseButton::Left), Some(i)) if i == state.cursor => {
+        // In select mode a tap marks, as in a phone's Files app.
+        (MouseEventKind::Down(MouseButton::Left), Some(i)) if ui.selecting => {
+            state.cursor = i;
+            state.toggle_mark();
+        }
+        // Open on release, so pressing and moving drags the item instead.
+        (MouseEventKind::Down(MouseButton::Left), Some(i)) => {
+            ui.pressed = (i == state.cursor).then_some(i);
+            ui.grabbed = Some(i);
+            state.cursor = i;
+        }
+        (MouseEventKind::Drag(_) | MouseEventKind::Moved, _) => {
+            ui.pressed = None;
+            return Ok(None);
+        }
+        (MouseEventKind::Up(MouseButton::Left), Some(i)) if ui.pressed.take() == Some(i) => {
             activate(state, ui, screen)?;
         }
-        (MouseEventKind::Down(MouseButton::Left), Some(i)) => state.cursor = i,
+        (MouseEventKind::Up(_), _) => {
+            ui.pressed = None;
+            return Ok(None);
+        }
         (MouseEventKind::Down(MouseButton::Middle), Some(i)) => {
             state.cursor = i;
             if let Some(dir) = state.current().filter(|e| e.is_dir()).map(|e| e.path.clone()) {
@@ -285,6 +470,54 @@ fn mouse(
     Ok(None)
 }
 
+/// A toolbar or action-bar button.
+fn tapped(
+    tap: Tap,
+    state: &mut State,
+    ui: &mut Ui,
+    screen: &mut Screen,
+) -> io::Result<Option<bool>> {
+    match tap {
+        Tap::Back => state.go_back()?,
+        Tap::Forward => state.go_forward()?,
+        Tap::View(pane) => {
+            state.message = (state.pane != pane).then(|| format!("{} view", pane.name()));
+            state.pane = pane;
+            state.scroll = 0;
+        }
+        Tap::Sort(key) => {
+            if state.order.key == key {
+                state.order.reverse = !state.order.reverse;
+            } else {
+                state.order.key = key;
+                // Each key's natural order is Finder's: newest and biggest first.
+                state.order.reverse = false;
+            }
+            state.arrange();
+        }
+        Tap::Select => {
+            ui.selecting = !ui.selecting;
+            if !ui.selecting {
+                state.marked.clear();
+            }
+        }
+        Tap::Done => {
+            ui.selecting = false;
+            state.marked.clear();
+        }
+        Tap::Go(dir) => state.cd(dir)?,
+        Tap::Act(action) => return act(action, state, ui, screen),
+        Tap::Answer(yes) => {
+            if let Some(prompt) = state.prompt.take() {
+                let code = if yes { event::KeyCode::Char('y') } else { event::KeyCode::Esc };
+                let key = event::KeyEvent::new(code, event::KeyModifiers::NONE);
+                prompted(prompt, key, state, ui, screen)?;
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Enter a folder or archive, edit text, or open anything else.
 fn activate(state: &mut State, ui: &mut Ui, screen: &mut Screen) -> io::Result<()> {
     let Some(entry) = state.current().cloned() else { return Ok(()) };
@@ -298,7 +531,9 @@ fn activate(state: &mut State, ui: &mut Ui, screen: &mut Screen) -> io::Result<(
         ui.opening = Some(Opening { archive: entry.path, from: state.dir.clone(), done });
         Ok(())
     } else if matches!(entry.kind(), Kind::Code | Kind::Prose | Kind::Empty) {
+        ui.interact(screen, false)?;
         crate::viewer::run(screen, std::slice::from_ref(&entry))?;
+        ui.interact(screen, true)?;
         return refresh(state, ui, screen);
     } else {
         ops::open(&entry.path).map(|()| state.message = Some(format!("Opened {}", entry.name)))
@@ -352,14 +587,17 @@ fn act(
 ) -> io::Result<Option<bool>> {
     let page = isize::try_from(ui.geo.rows.saturating_sub(3)).unwrap_or(1).max(1);
     let row = ui.per_row as isize;
-    let grid = state.pane == Pane::Grid;
+    let grid = state.pane == Pane::Icons;
+    let strip = state.pane == Pane::Gallery;
 
     match action {
         Action::Quit { cd } => return Ok(Some(cd)),
         Action::Down => state.step(if grid { row } else { 1 }),
         Action::Up => state.step(if grid { -row } else { -1 }),
-        Action::Right if grid => state.step(1),
-        Action::Left if grid => state.step(-1),
+        Action::Right if grid || strip => state.step(1),
+        Action::Left if grid || strip => state.step(-1),
+        Action::Back => state.go_back()?,
+        Action::Forward => state.go_forward()?,
         Action::PageDown => state.step(page / 2),
         Action::PageUp => state.step(-page / 2),
         Action::Top => state.cursor = 0,
@@ -368,7 +606,9 @@ fn act(
         Action::Enter | Action::Right => activate(state, ui, screen)?,
         Action::Edit => {
             if let Some(path) = state.current().filter(|e| !e.is_dir()).map(|e| e.path.clone()) {
-                screen.suspend(|| ops::edit(&path))?;
+                ui.interact(screen, false)?;
+                screen.suspend(|| ops::edit(&path, None))?;
+                ui.interact(screen, true)?;
                 refresh(state, ui, screen)?;
             }
         }
@@ -413,8 +653,9 @@ fn act(
             ui.summaries.clear();
         }
         Action::View => {
-            state.pane = if grid { Pane::List } else { Pane::Grid };
+            state.pane = state.pane.next();
             state.scroll = 0;
+            state.message = Some(format!("{} view", state.pane.name()));
         }
         Action::Sort => state.cycle_sort(),
         Action::Reverse => {
@@ -461,6 +702,7 @@ fn act(
                 Some(format!("Copied {} to the clipboard", fmt::count(paths.len(), "path")));
         }
         Action::Escape => {
+            ui.selecting = false;
             state.marked.clear();
             if !state.filter.is_empty() {
                 state.filter.clear();
@@ -502,6 +744,16 @@ fn prompted(
             refresh(state, ui, screen)?;
         }
         (Prompt::Trash, _) => {}
+        (Prompt::Drop(paths), Edit::Insert('y' | 'Y') | Edit::Submit) => {
+            let dir = state.dir.clone();
+            report(
+                state,
+                ops::paste(Clip::Copy, &paths, &dir)
+                    .map(|n| format!("Copied {} here", fmt::count(n, "item"))),
+            );
+            refresh(state, ui, screen)?;
+        }
+        (Prompt::Drop(_), _) => {}
         (Prompt::Filter(_), Edit::Cancel) => {
             state.filter.clear();
             state.arrange();
@@ -563,6 +815,7 @@ fn report(state: &mut State, result: io::Result<String>) {
 fn refresh(state: &mut State, ui: &mut Ui, screen: &mut Screen) -> io::Result<()> {
     state.reload();
     ui.summaries.clear();
+    ui.parent = None;
     ui.previews.invalidate();
     ui.images.reset(&mut screen.out)
 }
@@ -578,6 +831,13 @@ mod tests {
             previews: Previews::new(),
             summaries: HashMap::new(),
             opening: None,
+            dnd: Dnd::default(),
+            pressed: None,
+            grabbed: None,
+            buttons: vec![(0, 0, 3, Tap::Back)],
+            tab_row: 1,
+            selecting: false,
+            parent: None,
             per_row: 4,
             layout,
             crumbs: vec![(1, 2, PathBuf::from("/home")), (5, 9, PathBuf::from("/home/me"))],
@@ -587,7 +847,7 @@ mod tests {
 
     #[test]
     fn list_clicks() {
-        let ui = ui(Hit::List { width: 38, top: 1, height: 20 });
+        let ui = ui(Hit::List { left: 0, width: 38, top: 1, height: 20 });
         assert_eq!(ui.entry_at(1, 5, 0, 50), Some(0));
         assert_eq!(ui.entry_at(4, 5, 10, 50), Some(13));
         assert_eq!(ui.entry_at(4, 60, 0, 50), None, "preview pane is not a row");
@@ -595,8 +855,9 @@ mod tests {
         assert_eq!(ui.crumb_at(0, 6), Some(PathBuf::from("/home/me")));
         assert_eq!(ui.crumb_at(0, 3), None, "the separator is not a crumb");
         let ui = Ui { tabs: vec![(60, 70), (70, 78)], ..ui };
-        assert_eq!(ui.tab_at(0, 72), Some(1));
-        assert_eq!(ui.tab_at(1, 72), None, "tabs live in the header");
+        assert_eq!(ui.tab_at(1, 72), Some(1));
+        assert_eq!(ui.tab_at(0, 72), None, "tabs live on their own row");
+        assert_eq!(ui.button_at(0, 1), Some(Tap::Back));
     }
 
     #[test]
@@ -609,5 +870,31 @@ mod tests {
         assert_eq!(ui.entry_at(11, 2, 0, 50), Some(4));
         assert_eq!(ui.entry_at(1, 17, 0, 50), None, "the gap between tiles");
         assert_eq!(ui.entry_at(11, 2, 1, 50), Some(8), "scrolled one row");
+    }
+
+    #[test]
+    fn strip_clicks() {
+        let layout =
+            Hit::Strip { top: 20, left: 4, tile: 9, pitch: 10, rows: 4, first: 7, count: 5 };
+        let ui = ui(layout);
+        assert_eq!(ui.entry_at(20, 4, 0, 50), Some(7));
+        assert_eq!(ui.entry_at(23, 25, 0, 50), Some(9));
+        assert_eq!(ui.entry_at(20, 13, 0, 50), None, "the gap between thumbnails");
+        assert_eq!(ui.entry_at(19, 4, 0, 50), None, "above the strip is the preview");
+        assert_eq!(ui.entry_at(20, 60, 0, 50), None, "past the last thumbnail");
+    }
+
+    #[test]
+    fn views_cycle_through_all_four() {
+        let mut pane = Pane::Columns;
+        let seen: Vec<Pane> = (0..4)
+            .map(|_| {
+                let now = pane;
+                pane = pane.next();
+                now
+            })
+            .collect();
+        assert_eq!(seen, [Pane::Columns, Pane::Gallery, Pane::Icons, Pane::List]);
+        assert_eq!(pane, Pane::Columns);
     }
 }

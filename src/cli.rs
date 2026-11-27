@@ -353,6 +353,7 @@ pub fn schema() -> Value {
             "EYO_ENV": "set by the shell hook: what .envrc is loaded",
             "EYO_JUMP_EXCLUDE": "colon-separated folders never counted by jump; `dir/*` excludes a subtree (default: $HOME)",
             "EYO_DATA_DIR": "where the jump database and .envrc approvals live (default: $XDG_DATA_HOME/eyo)",
+            "EYO_DND_LOG": "eyo open: append every drag-and-drop message to this file, to debug a terminal",
         },
     })
 }

@@ -72,9 +72,9 @@ pub fn run(screen: &mut Screen, entries: &[Entry]) -> io::Result<()> {
                 doc = Doc::load(&entries[index])?;
                 view = View::default();
             }
-            Step::Edit => {
+            Step::Edit(line) => {
                 let path = entries[index].path.clone();
-                screen.suspend(|| crate::tui::edit(&path))?;
+                screen.suspend(|| crate::tui::edit(&path, Some(line)))?;
                 doc = Doc::load(&entries[index])?;
             }
         }
@@ -86,7 +86,8 @@ enum Step {
     Quit,
     Scroll(isize),
     File(isize),
-    Edit,
+    /// Open the file in the editor at this 1-based line.
+    Edit(usize),
     /// Put this on the clipboard.
     Copy(String),
 }
@@ -167,17 +168,58 @@ struct View {
     /// While dragging: -1 or 1 when past the top or bottom edge, else 0.
     drag: Option<isize>,
     dragged: bool,
+    /// The line a press landed on, and the selection before it: released
+    /// without moving, the press was a tap.
+    pressed: Option<(usize, Option<(usize, usize)>)>,
     notice: Option<String>,
+    /// Just the text: no numbers, marks or margins, so the terminal's own
+    /// selection (a long press on a phone) copies nothing else.
+    plain: bool,
+    /// Footer buttons from the last frame: (row, from, to, what).
+    taps: Vec<(u16, u16, u16, Tap)>,
+}
+
+/// A footer button.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Tap {
+    CopyAll,
+    CopySelection,
+    Clear,
+    Plain,
+    Edit,
 }
 
 impl View {
-    /// Click selects a line, shift-click extends, a drag selects lines and
-    /// copies them on release: the source text, without numbers or marks.
+    /// A drag selects lines and copies them on release. Taps work too, for
+    /// phones, where a finger drag scrolls: tap a line, tap another to select
+    /// everything between, tap inside the selection to clear it, then Copy.
+    /// What is copied is the source text, without numbers or marks.
     fn mouse(&mut self, m: MouseEvent, doc: &Doc, geo: Geometry) -> Step {
         let height = content_height(geo);
         let r = m.row as isize + 1 - TOP as isize;
         let edge = if r < 0 { -1 } else { isize::from(r >= height as isize) };
         let line = self.line_at(doc, r.clamp(0, height as isize - 1) as usize);
+        if m.kind == MouseEventKind::Down(MouseButton::Left)
+            && let Some(&(.., tap)) = self
+                .taps
+                .iter()
+                .find(|(row, a, b, _)| *row == m.row && (*a..*b).contains(&m.column))
+        {
+            self.notice = None;
+            return match tap {
+                Tap::CopyAll => Step::Copy(doc.text.clone()),
+                Tap::CopySelection => self.copy(doc),
+                Tap::Clear => {
+                    self.sel = None;
+                    Step::Stay
+                }
+                Tap::Edit => Step::Edit(self.reading(doc)),
+                Tap::Plain => {
+                    self.plain = !self.plain;
+                    Step::Stay
+                }
+            };
+        }
         match m.kind {
             MouseEventKind::ScrollDown => Step::Scroll(3),
             MouseEventKind::ScrollUp => Step::Scroll(-3),
@@ -188,7 +230,8 @@ impl View {
                         self.sel = Some((a, l));
                         return self.copy(doc);
                     }
-                    (Some(l), _) => {
+                    (Some(l), before) => {
+                        self.pressed = Some((l, before));
                         self.sel = Some((l, l));
                         self.drag = Some(0);
                         self.dragged = false;
@@ -206,11 +249,16 @@ impl View {
                 Step::Stay
             }
             MouseEventKind::Up(MouseButton::Left) if self.drag.take().is_some() => {
+                let pressed = self.pressed.take();
                 if self.dragged {
-                    self.copy(doc)
-                } else {
-                    Step::Stay
+                    return self.copy(doc);
                 }
+                // A tap: extend from the selection's anchor, or clear it when
+                // the tap lands inside.
+                if let Some((l, Some((a, b)))) = pressed {
+                    self.sel = if (a.min(b)..=a.max(b)).contains(&l) { None } else { Some((a, l)) };
+                }
+                Step::Stay
             }
             _ => Step::Stay,
         }
@@ -273,6 +321,10 @@ impl View {
                 self.copy(doc)
             }
             KeyCode::Char('Y') => Step::Copy(doc.text.clone()),
+            KeyCode::Char('#') => {
+                self.plain = !self.plain;
+                Step::Stay
+            }
             KeyCode::Char('J') => self.extend(doc, geo, 1),
             KeyCode::Char('K') => self.extend(doc, geo, -1),
             KeyCode::Down if shift => self.extend(doc, geo, 1),
@@ -307,7 +359,7 @@ impl View {
                 self.current = (self.current + self.matches.len() - 1) % self.matches.len();
                 self.jump(doc, geo)
             }
-            KeyCode::Char('e') => Step::Edit,
+            KeyCode::Char('e' | 'o') => Step::Edit(self.reading(doc)),
             KeyCode::Tab => Step::File(1),
             KeyCode::BackTab => Step::File(-1),
             _ => Step::Stay,
@@ -329,6 +381,12 @@ impl View {
         self.current = self.matches.iter().position(|&l| l >= self.top_line(doc)).unwrap_or(0);
     }
 
+    /// The line the editor should open at: the selection's first line, or
+    /// the top of the screen.
+    fn reading(&self, doc: &Doc) -> usize {
+        self.sel.map_or_else(|| self.top_line(doc), |(a, b)| a.min(b)) + 1
+    }
+
     fn top_line(&self, doc: &Doc) -> usize {
         doc.rows.rows.iter().take(self.scroll + 1).filter_map(|(l, _)| *l).next_back().unwrap_or(0)
     }
@@ -336,7 +394,7 @@ impl View {
     /// Put the current match a third of the way down the page.
     fn jump(&mut self, doc: &mut Doc, geo: Geometry) -> Step {
         let Some(&line) = self.matches.get(self.current) else { return Step::Stay };
-        let width = code_width(doc, geo);
+        let width = code_width(doc, geo, self.plain);
         while doc.rows.first_row.len() <= line && !doc.complete() {
             doc.ensure(doc.rows.rows.len() + 512, width);
         }
@@ -354,7 +412,7 @@ impl View {
     ) -> io::Result<()> {
         let (w, h) = (geo.cols, geo.rows);
         let height = usize::from(h.saturating_sub(CHROME)).max(1);
-        let width = code_width(doc, geo);
+        let width = code_width(doc, geo, self.plain);
         if self.scroll == usize::MAX {
             doc.ensure(usize::MAX, width);
         } else {
@@ -384,9 +442,14 @@ impl View {
         if doc.entry.len() > MAX_BYTES {
             meta += &format!(" · showing the first {}", fmt::size(MAX_BYTES));
         }
-        write!(out, "\x1b[2;{left}H{bold}{}{reset}   {subtle}{meta}{reset}", doc.entry.name)?;
+        // Clip the details to the row, so a phone doesn't wrap them onto the rule.
+        let tag = if files > 1 { format!("{} of {files}", index + 1) } else { String::new() };
+        let room = usize::from(w.saturating_sub(PAD_X * 2))
+            .saturating_sub(doc.entry.name.width() + 3 + tag.width() + 2);
+        let meta = if room > 4 { fmt::ellipsize(&meta, room) } else { String::new() };
+        let name = fmt::ellipsize(&doc.entry.name, usize::from(w.saturating_sub(PAD_X * 2)));
+        write!(out, "\x1b[2;{left}H{bold}{name}{reset}   {subtle}{meta}{reset}")?;
         if files > 1 {
-            let tag = format!("{} of {files}", index + 1);
             write!(
                 out,
                 "\x1b[2;{}H{subtle}{tag}{reset}",
@@ -410,8 +473,23 @@ impl View {
         let mut current = self.line_at(doc, 0);
         for (r, (line, text)) in doc.rows.rows.iter().skip(self.scroll).take(height).enumerate() {
             let row = TOP + r as u16;
-            write!(out, "\x1b[{row};{left}H")?;
             current = line.or(current);
+            if self.plain {
+                // From the first column with nothing beside it: whatever the
+                // terminal selects is the file's text.
+                let on =
+                    matches!((&selected, current), (Some(range), Some(l)) if range.contains(&l));
+                let tint = if on { bg.as_str() } else { "" };
+                let body = if on {
+                    text.replace(reset, &format!("{reset}{bg}"))
+                        .replace("\x1b[0;", &format!("{reset}{bg}\x1b["))
+                } else {
+                    text.clone()
+                };
+                write!(out, "\x1b[{row};1H{tint}{body}{reset}")?;
+                continue;
+            }
+            write!(out, "\x1b[{row};{left}H")?;
             if let (Some(range), Some(l)) = (&selected, current)
                 && range.contains(&l)
             {
@@ -455,16 +533,6 @@ impl View {
         let footer_row = h.saturating_sub(1);
         if let Some(text) = &self.search {
             write!(out, "\x1b[{footer_row};{left}H{accent}/{reset}{text}█")?;
-        } else if let Some(notice) = &self.notice {
-            write!(out, "\x1b[{footer_row};{left}H{accent}✓ {notice}{reset}")?;
-        } else if let Some(range) = &selected {
-            let n = fmt::count(range.end() - range.start() + 1, "line");
-            let hints = format!("{n} selected · y copy · J K extend · esc clear");
-            write!(out, "\x1b[{footer_row};{left}H{accent}{hints}{reset}")?;
-        } else {
-            let hints = "j k scroll · drag to copy · Y copy all · / search · e edit · q close";
-            let hints = if files > 1 { format!("{hints} · tab next file") } else { hints.into() };
-            write!(out, "\x1b[{footer_row};{left}H{subtle}{hints}{reset}")?;
         }
         let first = self.top_line(doc) + 1;
         let shown_last = doc
@@ -480,12 +548,75 @@ impl View {
         if !self.matches.is_empty() {
             position = format!("match {} of {} · {position}", self.current + 1, self.matches.len());
         }
-        write!(
-            out,
-            "\x1b[{footer_row};{}H{subtle}{position}{reset}",
-            w.saturating_sub(PAD_X + position.width() as u16) + 1
-        )?;
+        let position_at = w.saturating_sub(PAD_X + position.width() as u16) + 1;
+        write!(out, "\x1b[{footer_row};{position_at}H{subtle}{position}{reset}")?;
+        self.taps.clear();
+        if self.search.is_none() {
+            let room = position_at.saturating_sub(left + 2);
+            self.footer(out, footer_row, left, room, selected.as_ref(), files)?;
+        }
         out.write_all(b"\x1b[?2026l")
+    }
+
+    /// Buttons a thumb can hit, then whatever hints still fit: Copy and
+    /// Clear for a selection, Copy all and the plain toggle otherwise.
+    fn footer(
+        &mut self,
+        out: &mut impl Write,
+        row: u16,
+        left: u16,
+        room: u16,
+        selected: Option<&std::ops::RangeInclusive<usize>>,
+        files: usize,
+    ) -> io::Result<()> {
+        let (accent, subtle, reset) = (ansi::accent(), ansi::subtle(), ansi::RESET);
+        let button = format!("{}{}", ansi::selection(), ansi::BOLD);
+        let (buttons, hint): (Vec<(String, Tap)>, String) = match (&self.notice, selected) {
+            (Some(notice), _) => (Vec::new(), format!("✓ {notice}")),
+            (None, Some(range)) => {
+                let n = fmt::count(range.end() - range.start() + 1, "line");
+                (
+                    vec![
+                        (format!(" Copy {n} "), Tap::CopySelection),
+                        (" Clear ".into(), Tap::Clear),
+                    ],
+                    "tap a line to extend · J K · y copy".to_owned(),
+                )
+            }
+            (None, None) => {
+                let plain = if self.plain { " # Numbers " } else { " # Plain " };
+                let mut hint =
+                    "tap a line to select · drag to copy · / search · o edit · q close".to_owned();
+                if files > 1 {
+                    hint += " · tab next file";
+                }
+                (
+                    vec![
+                        (" Edit ".into(), Tap::Edit),
+                        (" Copy all ".into(), Tap::CopyAll),
+                        (plain.into(), Tap::Plain),
+                    ],
+                    hint,
+                )
+            }
+        };
+        let mut x = left;
+        for (label, tap) in buttons {
+            let width = label.width() as u16;
+            if x + width > left + room {
+                break;
+            }
+            write!(out, "\x1b[{row};{x}H{button}{label}{reset}")?;
+            self.taps.push((row - 1, x - 1, x - 1 + width, tap));
+            x += width + 1;
+        }
+        let space = usize::from((left + room).saturating_sub(x + 1));
+        if space > 4 {
+            let hint = fmt::ellipsize(&hint, space);
+            let style = if self.notice.is_some() { accent } else { subtle };
+            write!(out, "\x1b[{row};{}H{style}{hint}{reset}", x + 1)?;
+        }
+        Ok(())
     }
 }
 
@@ -497,7 +628,11 @@ fn number_width(doc: &Doc) -> usize {
     doc.line_count().to_string().len().max(3)
 }
 
-fn code_width(doc: &Doc, geo: Geometry) -> usize {
+fn code_width(doc: &Doc, geo: Geometry, plain: bool) -> usize {
+    if plain {
+        // Leave the last column free so no line touches the terminal's edge.
+        return usize::from(geo.cols.saturating_sub(1)).max(10);
+    }
     usize::from(geo.cols.saturating_sub(PAD_X * 2)).saturating_sub(number_width(doc) + 5).max(10)
 }
 
@@ -565,6 +700,67 @@ mod tests {
         assert_eq!(text, want.join("\n"));
         let mut out = Vec::new();
         view.draw(&mut out, &mut doc, geo, (0, 1)).unwrap();
-        assert!(visible(&String::from_utf8(out).unwrap()).contains("3 lines selected"));
+        assert!(visible(&String::from_utf8(out).unwrap()).contains("Copy 3 lines"));
+    }
+
+    #[test]
+    fn taps_select_without_dragging() {
+        let entry = Entry::new("Cargo.toml".into(), "Cargo.toml".into());
+        let mut doc = Doc::load(&entry).unwrap();
+        let mut view = View::default();
+        let geo = Geometry { cols: 44, rows: 30, cell_w: 10, cell_h: 20 };
+        view.draw(&mut Vec::new(), &mut doc, geo, (0, 1)).unwrap();
+        let at =
+            |kind, row, column| MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE };
+        let tap = |view: &mut View, doc: &Doc, row, column| {
+            let down =
+                view.mouse(at(MouseEventKind::Down(MouseButton::Left), row, column), doc, geo);
+            let up = view.mouse(at(MouseEventKind::Up(MouseButton::Left), row, column), doc, geo);
+            if matches!(down, Step::Stay) { up } else { down }
+        };
+        // Tap line 1, then line 4: lines 1 to 4 are selected, nothing copied yet.
+        assert!(matches!(tap(&mut view, &doc, TOP - 1, 20), Step::Stay));
+        assert!(matches!(tap(&mut view, &doc, TOP + 2, 20), Step::Stay));
+        assert_eq!(view.sel, Some((0, 3)));
+        // The Copy button copies just those lines of the file.
+        view.draw(&mut Vec::new(), &mut doc, geo, (0, 1)).unwrap();
+        let &(row, from, ..) = view.taps.iter().find(|t| t.3 == Tap::CopySelection).unwrap();
+        let Step::Copy(text) = tap(&mut view, &doc, row, from) else { panic!("Copy copies") };
+        assert_eq!(text, doc.text.lines().take(4).collect::<Vec<_>>().join("\n"));
+        // A tap inside the selection clears it.
+        tap(&mut view, &doc, TOP, 20);
+        assert_eq!(view.sel, None);
+    }
+
+    #[test]
+    fn plain_mode_draws_only_the_text() {
+        let entry = Entry::new("Cargo.toml".into(), "Cargo.toml".into());
+        let mut doc = Doc::load(&entry).unwrap();
+        let mut view = View { plain: true, ..View::default() };
+        let geo = Geometry { cols: 60, rows: 20, cell_w: 10, cell_h: 20 };
+        let mut out = Vec::new();
+        view.draw(&mut out, &mut doc, geo, (0, 1)).unwrap();
+        let screen = String::from_utf8(out).unwrap();
+        let first = doc.text.lines().next().unwrap();
+        assert!(
+            visible(&screen).contains(first) && screen.contains(&format!("\x1b[{TOP};1H")),
+            "the first line starts at column 1, with no number before it"
+        );
+    }
+
+    #[test]
+    fn o_opens_the_editor_where_you_are_reading() {
+        let entry = Entry::new("Cargo.toml".into(), "Cargo.toml".into());
+        let mut doc = Doc::load(&entry).unwrap();
+        let mut view = View::default();
+        let geo = Geometry { cols: 100, rows: 30, cell_w: 10, cell_h: 20 };
+        view.draw(&mut Vec::new(), &mut doc, geo, (0, 1)).unwrap();
+        let o = KeyEvent::from(KeyCode::Char('o'));
+        assert!(matches!(view.key(o, &mut doc, geo), Step::Edit(1)));
+        view.scroll = 5;
+        let top = view.top_line(&doc) + 1;
+        assert!(matches!(view.key(o, &mut doc, geo), Step::Edit(l) if l == top));
+        view.sel = Some((12, 9));
+        assert!(matches!(view.key(o, &mut doc, geo), Step::Edit(10)), "a selection's first line");
     }
 }

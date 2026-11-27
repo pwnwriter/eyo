@@ -13,10 +13,10 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 [Commands](#-commands) · [Setup](#-one-line-setup) · [File manager](#-file-manager-eyo-open) ·
-[Viewer](#-viewer-eyo-filers) · [Jump](#-jump-eyo-jump) · [Tools](#-small-tools) · [direnv](#-direnv-and-nix-direnv-built-in) ·
+[Viewer](#-viewer-eyo-filers) · [Drag and drop](#drag-and-drop) · [Jump](#-jump-eyo-jump) · [Tools](#-small-tools) · [direnv](#-direnv-and-nix-direnv-built-in) ·
 [Agents](#-for-scripts-and-agents) · [Install](#-nix)
 
-<img src="assets/manager.gif" alt="eyo open: moving through files with live previews, entering a folder, switching to the grid" width="860">
+<img src="assets/manager.gif" alt="eyo open: moving through files with live previews, entering a folder, then switching between the Gallery, Icons, List and Columns views" width="860">
 
 </div>
 
@@ -48,7 +48,7 @@ shows them.
 | `eyo -G`           |                     | Grouped like Finder: Folders, Images, Documents, Code, Media, …                 |
 | `eyo file.rs`      | `bat`, `less`       | Highlighted source with git change bars, in eyo's own reader when it's long     |
 | `eyo look FILE…`   | Quick Look          | A big preview with a Get Info panel                                             |
-| `eyo open`         | yazi, ranger        | A file manager with Finder-style previews, tabs, mouse and touch, archives      |
+| `eyo open`         | yazi, ranger        | A file manager with Finder-style previews, drag and drop (even over SSH), tabs  |
 | `eyo jump`         | zoxide, z           | Jump to the folders you use most; imports zoxide's database on first use        |
 | `eyo tree`         | `tree`, `eza -T`    | A tree with git state and sizes that skips what git ignores                     |
 | `eyo du`           | `du`, dust, ncdu    | What takes the space, largest first, with bars, sized on every core             |
@@ -91,9 +91,15 @@ Rename or drop any of them: `eyo init zsh --cmd j --open y`, `--cmd none`, `--op
 
 ## 🗂 File manager: `eyo open`
 
-A list with live thumbnails beside a **Finder-style preview**: a large thumbnail for images, PDFs and video, a card
+Four views like Finder, switched from the toolbar or with `v`: **Icons**, a **List** you sort by tapping a column
+header, **Columns** (the parent folder, this one and a preview) and a **Gallery** of big previews over a filmstrip. The
+preview is **Finder-style**: a large thumbnail for images, PDFs and video, a card
 with the highlighted code or a folder's contents, then the name, the kind and an Information table. Archives show what's
 inside **without unpacking** (zip, tar, `.tar.gz` `.xz` `.zst` `.bz2`).
+
+<p align="center">
+  <img src="assets/views.png" alt="The four views of eyo open: Columns, Gallery, Icons and List" width="900">
+</p>
 
 <p align="center">
   <img src="assets/manager.png" alt="eyo open: the file list beside a large image preview and a Get Info panel" width="900">
@@ -101,15 +107,40 @@ inside **without unpacking** (zip, tar, `.tar.gz` `.xz` `.zst` `.bz2`).
 
 - **Instant.** Previews are built in the background and cached, the items around the cursor ahead of time, and a held
   key moves the cursor at full speed: frames never queue up behind it.
+- **A toolbar you can tap**: back and forward, the path, the four views, sort, search and Select. On a phone-sized
+  terminal the buttons move to a dock along the bottom, big enough for a thumb and clear of the screen's top edge (the
+  system keeps that for its own gestures). The views shrink to one column, and Select turns taps into marks with Copy,
+  Cut, Paste, Rename and Trash buttons. The status bar shows free disk space, and Paste is one tap away.
+<p align="center">
+  <img src="assets/phone.png" alt="eyo open on a phone-sized terminal: Columns with the dock along the bottom, the Gallery, a selection with Copy, Cut and Trash buttons, and the reader with five lines selected" width="820">
+</p>
+
 - **Mouse and touch.** Click to select, then click the selected item again to open it. That makes a double-click work,
   and so does a second tap on a phone terminal (Termux, Blink). Breadcrumbs and tabs are clickable, and a middle click
   opens a folder in a new tab.
 - **Tabs**, like a browser: `t` opens one, `1`–`9` jump, `Ctrl-w` closes.
 - **Copy here, paste in another eyo.** The clipboard is shared between running sessions, like yazi's.
 - **Archives are folders.** Enter a zip or tarball and browse it with thumbnails; `e` extracts it.
+- **Drag and drop, even over SSH.** See [below](#drag-and-drop).
 - **`eyo open proj`** opens `proj` here, or, if there's none, the folder `z proj` would take you to.
 - **Survives terminal restarts** in terminals that support the
   [Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume) (OSC 7577, for example Rex).
+
+### Drag and drop
+
+Drag files out of `eyo open` and drop them anywhere: a browser upload, an AI agent's chat, Finder, another `eyo`. Drop
+files onto `eyo open` and they're copied into the folder under the pointer (or the folder you're in), with the target
+lit up while you hover.
+
+- **Works over SSH.** Run `eyo open` on a server, drag a file onto your local AI agent or desktop, and the terminal
+  pulls the bytes through the SSH connection. Drop a local file onto the remote `eyo` and it lands on the server.
+  Folders come along with everything inside.
+- **Between two eyos**, in different windows or tabs: drag from one, drop in the other.
+- **Marked items travel together**: mark with `Space`, then drag any of them.
+- A quick click still opens; pressing and moving starts the drag.
+
+Uses kitty's [drag and drop protocol](https://sw.kovidgoyal.net/kitty/dnd-protocol/) (kitty 0.47 and newer). In other
+terminals, dropping files onto eyo still works: the terminal pastes their paths and eyo offers to copy them in.
 
 <details>
 <summary><b>All keys</b></summary>
@@ -120,7 +151,8 @@ inside **without unpacking** (zip, tar, `.tar.gz` `.xz` `.zst` `.bz2`).
 | `l` `→` `Enter`       | open: enter a folder or archive, read text, launch the rest     |
 | `h` `←` `Backspace`   | up (from an archive's top level, back out of it)                |
 | `g` `G` · `^d` `^u`   | top, bottom · half page                                         |
-| `v`                   | toggle list and grid view                                       |
+| `v`                   | next view: Icons, List, Columns, Gallery                        |
+| `H` `L` · `Alt-←` `→` | back, forward                                                   |
 | `/` `Esc`             | filter as you type, clear                                       |
 | `.` `s` `S`           | hidden files, cycle sort, reverse                               |
 | `Space` `^a`          | mark, mark all                                                  |
@@ -140,6 +172,8 @@ inside **without unpacking** (zip, tar, `.tar.gz` `.xz` `.zst` `.bz2`).
 | wheel or swipe            | scroll                            |
 | breadcrumb · tab          | jump there · switch to it         |
 | middle-click              | open in a new tab, or close a tab |
+| toolbar · column header   | views, back, sort, search, Select · sort by that column |
+| Select, then tap          | mark items; act on them with the buttons at the bottom   |
 
 </details>
 
@@ -171,7 +205,11 @@ line numbers or change bars. Drag past the top or bottom edge and it keeps scrol
 shift-click another to take everything between, `J` `K` to grow a selection, `y` to copy it again, `Y` for the whole
 file. It works over SSH too (OSC 52).
 
-`j` `k` scroll · `Space` `b` page · `g` `G` top/bottom · `/` search, `n` `N` next/previous · `e` edit · `Tab` next
+**On a phone**, where a finger drag scrolls instead: tap a line, tap another to select everything between (tap inside
+the selection to clear it), then tap **Copy**. **Copy all** takes the whole file. To use the phone's own long-press
+selection, tap **# Plain** (or press `#`) first: line numbers and margins disappear, so only the text gets copied.
+
+`j` `k` scroll · `Space` `b` page · `g` `G` top/bottom · `/` search, `n` `N` next/previous · `o` `e` edit at the line you're reading · `Tab` next
 file · `q` close
 
 Files that fit on screen are printed inline; `--paging always|never` overrides that. In a pipe, `eyo file` prints the
