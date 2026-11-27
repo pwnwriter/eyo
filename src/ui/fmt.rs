@@ -70,6 +70,20 @@ pub fn permissions(mode: u32) -> String {
     BITS.iter().map(|&(bit, c)| if mode & bit != 0 { c } else { '-' }).collect()
 }
 
+/// Display width of text, with its escape sequences left out.
+pub fn visible_width(s: &str) -> usize {
+    let mut width = 0;
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            chars.by_ref().find(|c| c.is_ascii_alphabetic());
+        } else {
+            width += c.width().unwrap_or(0);
+        }
+    }
+    width
+}
+
 /// Finder-style middle truncation: `a_very_lo…name.rs`.
 pub fn ellipsize(text: &str, max: usize) -> String {
     if text.width() <= max {

@@ -1,4 +1,4 @@
-//! OSC 7577: ask the terminal to bring `lx -i` back after it restarts.
+//! OSC 7577: ask the terminal to bring `eyo open` back after it restarts.
 
 use std::fmt::Write as _;
 use std::io::{self, Write};
@@ -71,7 +71,7 @@ pub fn program() -> String {
     }
     std::path::absolute(path)
         .or_else(|_| std::env::current_exe())
-        .map_or_else(|_| "lx".into(), |p| p.to_string_lossy().into_owned())
+        .map_or_else(|_| "eyo".into(), |p| p.to_string_lossy().into_owned())
 }
 
 fn clean(s: &str) -> bool {
@@ -105,18 +105,18 @@ mod tests {
     #[test]
     fn reports_once_per_change() {
         let (mut r, mut out) = (resume(), Vec::new());
-        let argv = || vec!["lx".to_owned(), "-i".into(), "/tmp".into()];
+        let argv = || vec!["eyo".to_owned(), "open".into(), "/tmp".into()];
         r.report(&mut out, argv(), Path::new("/tmp")).unwrap();
         r.report(&mut out, argv(), Path::new("/tmp")).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert_eq!(text.matches("\x1b]7577;").count(), 1);
-        assert!(text.contains(":argv=bHg=,LWk=,L3RtcA==:cwd=L3RtcA==:mac="));
+        assert!(text.contains(":argv=ZXlv,b3Blbg==,L3RtcA==:cwd=L3RtcA==:mac="));
     }
 
     #[test]
     fn unencodable_paths_clear() {
         let (mut r, mut out) = (resume(), Vec::new());
-        r.report(&mut out, vec!["lx".into(), "a\nb".into()], Path::new("/")).unwrap();
+        r.report(&mut out, vec!["eyo".into(), "a\nb".into()], Path::new("/")).unwrap();
         assert!(String::from_utf8(out).unwrap().contains(":clear=1:mac="));
     }
 }

@@ -1,0 +1,157 @@
+//! `eyo init <shell>`: one line in the rc file sets up everything. A single
+//! hook runs on every prompt and cd: it loads `.envrc` and counts the visit in
+//! the same process, so jumping costs no extra fork.
+
+use std::io::{self, Write};
+
+use crate::cli::Init;
+use crate::env::Shell;
+
+pub fn print(init: &Init) -> io::Result<()> {
+    let name = |n: &str| (!n.is_empty() && n != "none").then(|| n.to_owned());
+    let (cmd, open) = (name(&init.cmd), name(&init.open));
+    for n in cmd.iter().chain(&open) {
+        if !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+            return Err(io::Error::other(format!("{n:?} is not a valid command name")));
+        }
+    }
+    let mut out = hook(init.shell, !init.no_env).to_owned();
+    if let Some(cmd) = &cmd {
+        out += &jump(init.shell).replace("{cmd}", cmd);
+    }
+    if let Some(open) = &open {
+        out += &cd_on_exit(init.shell).replace("{open}", open);
+    }
+    io::stdout().lock().write_all(out.as_bytes())
+}
+
+/// Runs before each prompt; `--visit` only when the folder changed. zsh's
+/// chpwd runs it at once (so `cd dir && make` sees the env) and the prompt
+/// right after skips it.
+fn hook(shell: Shell, env: bool) -> &'static str {
+    match (shell, env) {
+        (Shell::Zsh, true) => {
+            r#"_eyo_pwd=$PWD
+_eyo_hook() {
+  trap -- '' SIGINT
+  local visit=
+  [[ $PWD == "$_eyo_pwd" ]] || { _eyo_pwd=$PWD; visit=--visit; }
+  eval "$(command eyo env diff zsh $visit)"
+  trap - SIGINT
+}
+_eyo_chpwd() { _eyo_hook; _eyo_fresh=1; }
+_eyo_precmd() { if (( ${_eyo_fresh:-0} )); then _eyo_fresh=0; else _eyo_hook; fi; }
+typeset -ag precmd_functions chpwd_functions
+(( ${precmd_functions[(I)_eyo_precmd]} )) || precmd_functions=(_eyo_precmd $precmd_functions)
+(( ${chpwd_functions[(I)_eyo_chpwd]} )) || chpwd_functions=(_eyo_chpwd $chpwd_functions)
+"#
+        }
+        (Shell::Zsh, false) => {
+            r#"_eyo_chpwd() { command eyo jump add -- "$PWD"; }
+typeset -ag chpwd_functions
+(( ${chpwd_functions[(I)_eyo_chpwd]} )) || chpwd_functions+=(_eyo_chpwd)
+"#
+        }
+        (Shell::Bash, true) => {
+            r#"_eyo_pwd=$PWD
+_eyo_hook() {
+  local status=$? visit=
+  trap -- '' SIGINT
+  [[ $PWD == "$_eyo_pwd" ]] || { _eyo_pwd=$PWD; visit=--visit; }
+  eval "$(command eyo env diff bash $visit)"
+  trap - SIGINT
+  return $status
+}
+[[ ";${PROMPT_COMMAND[*]:-};" == *";_eyo_hook;"* ]] || PROMPT_COMMAND="_eyo_hook${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+"#
+        }
+        (Shell::Bash, false) => {
+            r#"_eyo_pwd=$PWD
+_eyo_hook() {
+  local status=$?
+  [[ $PWD == "$_eyo_pwd" ]] || { _eyo_pwd=$PWD; command eyo jump add -- "$PWD"; }
+  return $status
+}
+[[ ";${PROMPT_COMMAND[*]:-};" == *";_eyo_hook;"* ]] || PROMPT_COMMAND="_eyo_hook${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+"#
+        }
+        (Shell::Fish, true) => {
+            r#"set -g _eyo_pwd $PWD
+function __eyo_hook --on-event fish_prompt --on-variable PWD
+    if test "$PWD" != "$_eyo_pwd"
+        set -g _eyo_pwd $PWD
+        command eyo env diff fish --visit | source
+    else
+        command eyo env diff fish | source
+    end
+end
+"#
+        }
+        (Shell::Fish, false) => {
+            r#"function __eyo_hook --on-variable PWD
+    command eyo jump add -- $PWD
+end
+"#
+        }
+    }
+}
+
+/// `z` and `zi`, with zoxide's conventions: no argument goes home, `-` goes
+/// back, a real folder is just cd.
+fn jump(shell: Shell) -> &'static str {
+    match shell {
+        Shell::Zsh | Shell::Bash => {
+            r#"\unalias {cmd} {cmd}i 2>/dev/null
+{cmd}() {
+  if [[ $# -eq 0 ]]; then builtin cd ~
+  elif [[ $# -eq 1 && $1 == - ]]; then builtin cd -
+  elif [[ $# -eq 1 && -d $1 ]]; then builtin cd -- "$1"
+  else local d; d="$(command eyo jump -- "$@")" && builtin cd -- "$d"
+  fi
+}
+{cmd}i() { local d; d="$(command eyo jump -i -- "$@")" && builtin cd -- "$d"; }
+"#
+        }
+        Shell::Fish => {
+            r#"function {cmd}
+    if test (count $argv) -eq 0
+        builtin cd ~
+    else if test (count $argv) -eq 1; and test "$argv[1]" = -
+        builtin cd -
+    else if test (count $argv) -eq 1; and test -d "$argv[1]"
+        builtin cd -- $argv[1]
+    else
+        set -l d (command eyo jump -- $argv); and builtin cd -- $d
+    end
+end
+function {cmd}i
+    set -l d (command eyo jump -i -- $argv); and builtin cd -- $d
+end
+"#
+        }
+    }
+}
+
+fn cd_on_exit(shell: Shell) -> &'static str {
+    match shell {
+        Shell::Zsh | Shell::Bash => {
+            r#"\unalias {open} 2>/dev/null
+{open}() {
+  local f; f="$(mktemp)" || return
+  command eyo open --cwd-file="$f" "$@"
+  [ -s "$f" ] && builtin cd -- "$(cat -- "$f")"
+  rm -f -- "$f"
+}
+"#
+        }
+        Shell::Fish => {
+            r#"function {open}
+    set -l f (mktemp); or return
+    command eyo open --cwd-file=$f $argv
+    test -s $f; and builtin cd -- (cat -- $f)
+    rm -f -- $f
+end
+"#
+        }
+    }
+}

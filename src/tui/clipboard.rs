@@ -7,13 +7,13 @@ use std::path::PathBuf;
 use super::state::Clip;
 use crate::fs::cache;
 
-/// One file shared by every `lx` session: yank in one, paste in another.
+/// One file shared by every `eyo` session: yank in one, paste in another.
 fn location() -> Option<PathBuf> {
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(cache::home)
-        .map(|dir| dir.join("lx-clipboard"))
+        .map(|dir| dir.join("eyo-clipboard"))
 }
 
 pub fn store(clip: Clip, paths: &[PathBuf]) -> io::Result<()> {
@@ -44,6 +44,26 @@ pub fn load() -> Option<(Clip, Vec<PathBuf>)> {
     };
     let paths: Vec<PathBuf> = lines.map(|l| PathBuf::from(OsStr::from_bytes(l))).collect();
     (!paths.is_empty()).then_some((clip, paths))
+}
+
+/// When the clipboard file last changed, and what it held then.
+type Seen = (Option<std::time::SystemTime>, Option<(Clip, usize)>);
+
+/// What the status line shows: re-read only when the file changed, since it
+/// is asked for on every frame.
+pub fn peek() -> Option<(Clip, usize)> {
+    use std::cell::RefCell;
+    thread_local! {
+        static SEEN: RefCell<Seen> = const { RefCell::new((None, None)) };
+    }
+    let stamp = location().and_then(|f| fs::metadata(f).ok()).and_then(|m| m.modified().ok());
+    SEEN.with_borrow_mut(|(at, value)| {
+        if *at != stamp || stamp.is_none() {
+            *value = stamp.and_then(|_| load()).map(|(clip, paths)| (clip, paths.len()));
+            *at = stamp;
+        }
+        *value
+    })
 }
 
 pub fn clear() {

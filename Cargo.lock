@@ -561,6 +561,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "eyo"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "bzip2",
+ "clap",
+ "clap_complete",
+ "crossterm",
+ "fast_image_resize",
+ "flate2",
+ "ignore",
+ "image",
+ "jiff",
+ "lzma-rust2",
+ "rayon",
+ "rustix",
+ "ruzstd",
+ "serde",
+ "serde_json",
+ "sha2",
+ "syntect",
+ "tar",
+ "tiny-skia",
+ "trash",
+ "two-face",
+ "unicode-width",
+ "zip",
+]
+
+[[package]]
 name = "fast_image_resize"
 version = "6.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -933,37 +964,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fae87c125b03c1d2c0150c90365d7d6bcc53fb73a9acaef207d2d065860f062"
 dependencies = [
  "imgref",
-]
-
-[[package]]
-name = "lx"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64",
- "bzip2",
- "clap",
- "clap_complete",
- "crossterm",
- "fast_image_resize",
- "flate2",
- "ignore",
- "image",
- "jiff",
- "lzma-rust2",
- "rayon",
- "rustix",
- "ruzstd",
- "serde",
- "serde_json",
- "sha2",
- "syntect",
- "tar",
- "tiny-skia",
- "trash",
- "two-face",
- "unicode-width",
- "zip",
 ]
 
 [[package]]

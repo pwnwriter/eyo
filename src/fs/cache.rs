@@ -60,13 +60,13 @@ impl Cache {
     }
 }
 
-/// `$XDG_CACHE_HOME/lx`.
+/// `$XDG_CACHE_HOME/eyo`.
 pub fn home() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| std::env::home_dir().map(|h| h.join(".cache")))?;
-    Some(base.join("lx"))
+    Some(base.join("eyo"))
 }
 
 /// A hash that stays stable across builds, for naming cache entries.

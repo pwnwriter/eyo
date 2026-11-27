@@ -2,124 +2,225 @@ use std::io::{self, BufWriter, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::cli::{Cli, ThemeArg, Transfer, When};
+use crate::cli::{Cli, Command, Display, Env, Jump, JumpCommand, ThemeArg, Transfer, When};
 use crate::fs::{self, Cache, Group};
 use crate::term::{self, Caps, Geometry, Plain};
-use crate::tui;
-use crate::ui::theme::{self, Mode};
+use crate::ui::theme::{self, Mode, ansi};
 use crate::view::{self, Ctx, Layout, Medium, Thumbs};
+use crate::{jump, tui};
 
 pub fn run(cli: &Cli) -> ExitCode {
-    let resume = if cli.interactive { term::Resume::take() } else { None };
-    match execute(cli, resume) {
+    match execute(cli) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("lx: {e}");
+            eprintln!("eyo: {e}");
             ExitCode::from(2)
         }
     }
 }
 
-fn execute(cli: &Cli, resume: Option<term::Resume>) -> io::Result<bool> {
-    if cli.help_json {
-        writeln!(io::stdout().lock(), "{:#}", crate::cli::schema())?;
-        return Ok(true);
-    }
-    if let Some(done) = env_command(cli) {
-        return done.map(|()| true);
-    }
-    if cli.json {
-        let (groups, ok) = Group::collect(&cli.paths, cli.all, cli.order());
-        let mut out = BufWriter::with_capacity(1 << 16, io::stdout().lock());
-        view::json::groups(&mut out, &groups, cli.all)?;
-        out.flush()?;
-        return Ok(ok);
-    }
-
+fn execute(cli: &Cli) -> io::Result<bool> {
     let tty = io::stdout().is_terminal();
-    let caps = probe(cli, tty);
-    theme::init(mode(cli.theme, caps), caps.background);
-
-    let medium = medium(cli.transfer, caps);
-    let cache = (!cli.no_cache && medium != Medium::Off).then(Cache::open).flatten();
-    let ctx = Ctx { geo: Geometry::detect(), thumbs: Thumbs { cache, medium }, all: cli.all, tty };
-    if cli.interactive {
-        let start = cli.paths.first().map_or(Path::new("."), PathBuf::as_path);
-        if let Err(e) = start.metadata() {
-            eprintln!("lx: {}", fs::explain(start, &e));
-            return Ok(false);
+    let Some(command) = &cli.command else { return ls(cli, tty) };
+    let display = &cli.display;
+    match command {
+        Command::Env(env) => env_command(env).map(|()| true),
+        Command::Jump(j) => jump(j, tty),
+        Command::Init(init) => crate::init::print(init).map(|()| true),
+        Command::Schema => {
+            writeln!(io::stdout().lock(), "{:#}", crate::cli::schema())?;
+            Ok(true)
         }
-        tui::run(start, &ctx, cli.cwd_file.as_deref(), resume)?;
-        return Ok(true);
+        Command::Completions { shell } => {
+            let mut cmd = <Cli as clap::CommandFactory>::command();
+            clap_complete::generate(*shell, &mut cmd, "eyo", &mut io::stdout().lock());
+            Ok(true)
+        }
+        Command::Open { dir, all, cwd_file } => {
+            let resume = term::Resume::take();
+            let start = match dir {
+                Some(dir) => match dir.metadata() {
+                    Ok(_) => dir.clone(),
+                    Err(e) => match jumped(dir) {
+                        Some(found) => found,
+                        None => {
+                            eprintln!("eyo: {}", fs::explain(dir, &e));
+                            return Ok(false);
+                        }
+                    },
+                },
+                None => PathBuf::from("."),
+            };
+            let ctx = context(display, tty, false, *all);
+            tui::run(&start, &ctx, cwd_file.as_deref(), resume)?;
+            Ok(true)
+        }
+        Command::Look { paths } => {
+            let ctx = context(display, tty, false, false);
+            let mut out = writer(tty);
+            let ok = view::look::paths(&mut out, paths, &ctx)?;
+            out.flush()?;
+            Ok(ok)
+        }
+        Command::Tree { paths, depth, all } => {
+            tool(display, tty, |out, _| view::tree::show(out, paths, *depth, *all))
+        }
+        Command::Du { paths } => {
+            tool(display, tty, |out, ctx| view::du::show(out, paths, ctx.geo.cols))
+        }
+        Command::Stats { paths, all } => {
+            tool(display, tty, |out, _| view::stats::show(out, paths, *all))
+        }
+        Command::Hex { paths } => tool(display, tty, |out, _| view::hex::paths(out, paths)),
     }
-    if cli.tree || cli.du || cli.stats || cli.hex {
-        let mut out = writer(tty);
-        let ok = if cli.tree {
-            view::tree::show(&mut out, &cli.paths, cli.depth, cli.all)?
-        } else if cli.du {
-            view::du::show(&mut out, &cli.paths, ctx.geo.cols)?
-        } else if cli.stats {
-            view::stats::show(&mut out, &cli.paths, cli.all)?
-        } else {
-            view::hex::paths(&mut out, &cli.paths)?
-        };
+}
+
+/// The default command: list folders, print files.
+fn ls(cli: &Cli, tty: bool) -> io::Result<bool> {
+    let ls = &cli.ls;
+    if ls.json {
+        let (groups, ok) = Group::collect(&ls.paths, ls.all, ls.order());
+        let mut out = BufWriter::with_capacity(1 << 16, io::stdout().lock());
+        view::json::groups(&mut out, &groups, ls.all)?;
         out.flush()?;
         return Ok(ok);
     }
+    let ctx = context(&cli.display, tty, ls.plain, ls.all);
     if cli.wants_cat() {
-        return view::cat::paths(&cli.paths, &ctx, cli.paging);
+        return view::cat::paths(&ls.paths, &ctx, ls.paging);
     }
-
-    let mut out = writer(tty);
-    let ok = if cli.look {
-        view::look::paths(&mut out, &cli.paths, &ctx)?
+    let (groups, ok) = Group::collect(&ls.paths, ls.all, ls.order());
+    let layout = if ls.list {
+        Layout::List
+    } else if ctx.thumbs.medium == Medium::Off {
+        Layout::Plain
     } else {
-        let (groups, ok) = Group::collect(&cli.paths, cli.all, cli.order());
-        let layout = if cli.list {
-            Layout::List
-        } else if medium == Medium::Off {
-            Layout::Plain
-        } else {
-            Layout::Icons(cli.size.columns())
-        };
-        view::groups(&mut out, groups, layout, cli.group, &ctx)?;
-        ok
+        Layout::Icons(ls.size.columns())
     };
+    let mut out = writer(tty);
+    view::groups(&mut out, groups, layout, ls.group, &ctx)?;
     out.flush()?;
     Ok(ok)
 }
 
-/// The direnv side of lx, which never touches the terminal.
-fn env_command(cli: &Cli) -> Option<io::Result<()>> {
+/// The small tools: buffered output, plain in a pipe.
+fn tool(
+    display: &Display,
+    tty: bool,
+    f: impl FnOnce(&mut BufWriter<Box<dyn Write>>, &Ctx) -> io::Result<bool>,
+) -> io::Result<bool> {
+    let ctx = context(display, tty, false, false);
+    let mut out = writer(tty);
+    let ok = f(&mut out, &ctx)?;
+    out.flush()?;
+    Ok(ok)
+}
+
+/// Probe the terminal once and fix the theme.
+fn context(display: &Display, tty: bool, plain: bool, all: bool) -> Ctx {
+    let caps = probe(display.graphics, tty && !plain);
+    theme::init(mode(display.theme, caps), caps.background);
+    let medium = medium(display.transfer, caps);
+    let cache = (!display.no_cache && medium != Medium::Off).then(Cache::open).flatten();
+    Ctx { geo: Geometry::detect(), thumbs: Thumbs { cache, medium }, all, tty }
+}
+
+/// The direnv side of eyo, which never touches the terminal.
+fn env_command(env: &Env) -> io::Result<()> {
     use crate::env::{self, nix};
-    let path = cli.paths.first().map_or(Path::new("."), PathBuf::as_path);
     let print = |rc: PathBuf| writeln!(io::stdout().lock(), "{}", rc.display());
-    if let Some(shell) = cli.completions {
-        let mut cmd = <Cli as clap::CommandFactory>::command();
-        clap_complete::generate(shell, &mut cmd, "lx", &mut io::stdout().lock());
-        return Some(Ok(()));
+    match env {
+        Env::Hook { shell } => env::hook(*shell),
+        Env::Allow { path } => env::allow(path),
+        Env::Deny { path } => env::deny(path),
+        Env::Reload { path } => env::reload(path),
+        Env::Diff { shell, visit } => {
+            if *visit && let Err(e) = jump::visit() {
+                eprintln!("eyo: jump: {e}");
+            }
+            env::diff(*shell)
+        }
+        Env::Dump => env::dump(),
+        Env::UseFlake { reference } => nix::env(&nix::Source::Flake(reference)).and_then(print),
+        Env::UseNix { file } => nix::env(&nix::Source::File(file)).and_then(print),
     }
-    Some(if let Some(shell) = cli.hook {
-        env::hook(shell)
-    } else if let Some(shell) = cli.env_diff {
-        env::diff(shell)
-    } else if cli.env_dump {
-        env::dump()
-    } else if cli.allow {
-        env::allow(path)
-    } else if cli.deny {
-        env::deny(path)
-    } else if cli.reload {
-        env::reload(path)
-    } else if let Some(r) = &cli.use_flake {
-        nix::env(&nix::Source::Flake(r)).and_then(print)
-    } else if let Some(f) = &cli.use_nix {
-        nix::env(&nix::Source::File(f)).and_then(print)
-    } else {
-        return None;
-    })
+}
+
+fn jump(j: &Jump, tty: bool) -> io::Result<bool> {
+    match &j.command {
+        Some(JumpCommand::Add { paths }) => return jump::add(paths).map(|()| true),
+        Some(JumpCommand::Forget { paths }) => return jump::forget(paths).map(|()| true),
+        None => {}
+    }
+    let text = jump::load()?;
+    let dirs = jump::fold(&text);
+    let now = jump::now();
+    let mut stdout = io::stdout().lock();
+    if j.interactive {
+        theme::init(theme::mode_from_env().unwrap_or(Mode::Dark), None);
+        let Some(path) = jump::pick::run(&dirs, &j.keywords, now)? else { return Ok(false) };
+        writeln!(stdout, "{path}")?;
+        return Ok(true);
+    }
+    let hits = jump::matches(&dirs, &j.keywords, now);
+    if j.list || j.json {
+        let hits: Vec<_> =
+            jump::top_tier(hits).into_iter().filter(|h| jump::exists(h.dir.path)).collect();
+        drop(stdout);
+        let mut out = writer(tty);
+        theme::init(theme::mode_from_env().unwrap_or(Mode::Dark), None);
+        let (subtle, bold, reset) = (ansi::subtle(), ansi::BOLD, ansi::RESET);
+        for h in &hits {
+            if j.json {
+                let visited = i64::try_from(h.dir.last)
+                    .ok()
+                    .and_then(|s| jiff::Timestamp::from_second(s).ok())
+                    .map(|t| t.to_string());
+                let record = serde_json::json!({
+                    "path": h.dir.path, "score": h.score, "rank": h.dir.rank, "visited": visited,
+                });
+                writeln!(out, "{record}")?;
+            } else {
+                let pretty = fs::pretty(Path::new(h.dir.path));
+                let (parent, name) =
+                    pretty.rsplit_once('/').map_or(("", pretty.as_str()), |(p, n)| (p, n));
+                let sep = if parent.is_empty() && !pretty.contains('/') { "" } else { "/" };
+                let score = h.score.clamp(0.0, 9999.0);
+                writeln!(
+                    out,
+                    "{subtle}{score:>6.1}{reset}  {subtle}{parent}{sep}{reset}{bold}{name}{reset}"
+                )?;
+            }
+        }
+        out.flush()?;
+        return Ok(!hits.is_empty());
+    }
+    match jump::best(&hits) {
+        Some(hit) => {
+            writeln!(stdout, "{}", hit.dir.path)?;
+            Ok(true)
+        }
+        None => {
+            let what = if j.keywords.is_empty() {
+                "no folders yet: cd around and eyo learns them".to_owned()
+            } else {
+                format!("no folder matches {:?}", j.keywords.join(" "))
+            };
+            eprintln!("eyo: {what}");
+            Ok(false)
+        }
+    }
+}
+
+/// `eyo open proj` with no `proj` here: the folder `z proj` would go to.
+fn jumped(word: &Path) -> Option<PathBuf> {
+    let word = word.to_str().filter(|w| !w.contains('/'))?;
+    let text = jump::load().ok()?;
+    let dirs = jump::fold(&text);
+    let hits = jump::matches(&dirs, &[word.to_owned()], jump::now());
+    jump::best(&hits).map(|h| PathBuf::from(h.dir.path))
 }
 
 /// Buffered stdout; escape sequences are stripped when it is not a terminal.
@@ -129,8 +230,8 @@ fn writer(tty: bool) -> BufWriter<Box<dyn Write>> {
     BufWriter::with_capacity(1 << 16, sink)
 }
 
-fn probe(cli: &Cli, tty: bool) -> Caps {
-    match (graphics(cli.graphics), tty && !cli.plain) {
+fn probe(flag: When, interactive: bool) -> Caps {
+    match (graphics(flag), interactive) {
         (When::Never, _) | (When::Auto, false) => Caps::default(),
         (When::Auto, true) => term::probe(),
         (When::Always, interactive) => {
@@ -139,7 +240,7 @@ fn probe(cli: &Cli, tty: bool) -> Caps {
     }
 }
 
-/// `--graphics`, else `$LX_GRAPHICS`; dumb terminals and CI never get probed,
+/// `--graphics`, else `$EYO_GRAPHICS`; dumb terminals and CI never get probed,
 /// so nothing ever waits on a reply that will not come.
 fn graphics(flag: When) -> When {
     use clap::ValueEnum;
@@ -147,7 +248,7 @@ fn graphics(flag: When) -> When {
     if flag != When::Auto {
         return flag;
     }
-    if let Some(w) = env("LX_GRAPHICS").and_then(|v| When::from_str(&v, true).ok()) {
+    if let Some(w) = env("EYO_GRAPHICS").and_then(|v| When::from_str(&v, true).ok()) {
         return w;
     }
     if env("TERM").as_deref() == Some("dumb") || env("CI").is_some() {

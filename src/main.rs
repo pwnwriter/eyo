@@ -2,6 +2,8 @@ mod app;
 mod cli;
 mod env;
 mod fs;
+mod init;
+mod jump;
 mod render;
 mod term;
 mod tui;

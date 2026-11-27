@@ -7,7 +7,7 @@ mod preview;
 mod state;
 mod tabs;
 
-pub use ops::edit;
+pub use ops::{clipboard, edit};
 
 use std::collections::HashMap;
 use std::io::{self, Write};
@@ -36,6 +36,37 @@ pub struct Ui {
     layout: Hit,
     crumbs: Vec<(u16, u16, PathBuf)>,
     tabs: Vec<(u16, u16)>,
+    opening: Option<Opening>,
+}
+
+/// An archive being unpacked in the background, so a big one never freezes
+/// the screen. It is entered when done, unless the user moved on.
+struct Opening {
+    archive: PathBuf,
+    from: PathBuf,
+    done: std::sync::mpsc::Receiver<io::Result<PathBuf>>,
+}
+
+impl Ui {
+    /// Enter the archive once it is unpacked; true when the screen changed.
+    fn opened(&mut self, state: &mut State) -> bool {
+        let Some(opening) = &self.opening else { return false };
+        let result = match opening.done.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(_) => Err(io::Error::other("unpacking stopped")),
+        };
+        let Opening { archive, from, .. } = self.opening.take().expect("checked above");
+        if state.dir != from {
+            state.message = None;
+            return true;
+        }
+        state.message = match result.and_then(|root| state.entered(archive, root)) {
+            Ok(()) => None,
+            Err(e) => Some(e.to_string()),
+        };
+        true
+    }
 }
 
 /// Where the last frame put things, for mouse hit-testing (0-based cells).
@@ -103,8 +134,9 @@ pub fn run(
     let mut ui = Ui {
         geo: Geometry::detect(),
         images: Images::new(),
-        previews: Previews::default(),
+        previews: Previews::new(),
         summaries: HashMap::new(),
+        opening: None,
         per_row: 1,
         layout: Hit::None,
         crumbs: Vec::new(),
@@ -124,27 +156,40 @@ pub fn run(
             screen.out.flush()?;
 
             loop {
-                if event::poll(Duration::from_millis(25))? {
-                    let quit = match event::read()? {
-                        Event::Key(key) if key.kind != KeyEventKind::Release => {
-                            handle(key, &mut tabs, &mut ui, &mut screen)?
+                if event::poll(Duration::from_millis(16))? {
+                    // Take every event already waiting before drawing again:
+                    // a held key moves the cursor at full speed, and frames
+                    // never queue up behind it.
+                    let started = std::time::Instant::now();
+                    loop {
+                        let quit = match event::read()? {
+                            Event::Key(key) if key.kind != KeyEventKind::Release => {
+                                handle(key, &mut tabs, &mut ui, &mut screen)?
+                            }
+                            Event::Mouse(m) => mouse(m, &mut tabs, &mut ui, &mut screen)?,
+                            Event::Resize(..) => {
+                                settle_resize()?;
+                                ui.images.hide(&mut screen.out)?;
+                                ui.geo = Geometry::detect();
+                                ui.previews.invalidate();
+                                None
+                            }
+                            _ => None,
+                        };
+                        if let Some(cd) = quit {
+                            return Ok(cd);
                         }
-                        Event::Mouse(m) => mouse(m, &mut tabs, &mut ui, &mut screen)?,
-                        Event::Resize(..) => {
-                            settle_resize()?;
-                            ui.images.hide(&mut screen.out)?;
-                            ui.geo = Geometry::detect();
-                            ui.previews.invalidate();
-                            None
+                        if started.elapsed() > Duration::from_millis(12)
+                            || !event::poll(Duration::ZERO)?
+                        {
+                            break;
                         }
-                        _ => continue,
-                    };
-                    if let Some(cd) = quit {
-                        return Ok(cd);
                     }
                     break;
                 }
-                if ui.images.collect() {
+                let images = ui.images.collect();
+                let opened = ui.opened(tabs.current());
+                if ui.previews.collect() | images | opened {
                     break;
                 }
             }
@@ -161,13 +206,13 @@ pub fn run(
     Ok(())
 }
 
-/// `lx -i` reopened where we are now, for a terminal that restarts (OSC 7577).
+/// `eyo open` reopened where we are now, for a terminal that restarts (OSC 7577).
 fn resume_command(state: &State) -> (Vec<String>, PathBuf) {
     let dir = match state.inside() {
         Some((archive, _)) => archive.parent().unwrap_or(&state.dir),
         None => &state.dir,
     };
-    let mut argv = vec![term::program(), "-i".into()];
+    let mut argv = vec![term::program(), "open".into()];
     if state.hidden {
         argv.push("-a".into());
     }
@@ -247,7 +292,11 @@ fn activate(state: &mut State, ui: &mut Ui, screen: &mut Screen) -> io::Result<(
         state.cd(entry.path)
     } else if archive::is_archive(&entry.path) {
         state.message = Some(format!("Opening {}…", entry.name));
-        state.enter_archive(entry.path)
+        let (tx, done) = std::sync::mpsc::channel();
+        let path = entry.path.clone();
+        std::thread::spawn(move || drop(tx.send(archive::unpacked(&path))));
+        ui.opening = Some(Opening { archive: entry.path, from: state.dir.clone(), done });
+        Ok(())
     } else if matches!(entry.kind(), Kind::Code | Kind::Prose | Kind::Empty) {
         crate::viewer::run(screen, std::slice::from_ref(&entry))?;
         return refresh(state, ui, screen);
@@ -526,8 +575,9 @@ mod tests {
         Ui {
             geo: Geometry { cols: 100, rows: 30, cell_w: 10, cell_h: 20 },
             images: Images::new(),
-            previews: Previews::default(),
+            previews: Previews::new(),
             summaries: HashMap::new(),
+            opening: None,
             per_row: 4,
             layout,
             crumbs: vec![(1, 2, PathBuf::from("/home")), (5, 9, PathBuf::from("/home/me"))],

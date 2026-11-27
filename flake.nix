@@ -1,5 +1,5 @@
 {
-  description = "lx — ls with previews for kitty-graphics terminals";
+  description = "eyo — ls with previews for kitty-graphics terminals";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -51,7 +51,7 @@
         manifest = (pkgs.lib.importTOML ./Cargo.toml).package;
 
         # `minimal` leaves out the PDF and video previewers (~330 MB of ffmpeg and
-        # poppler); lx then shows icons for those files instead of thumbnails.
+        # poppler); eyo then shows icons for those files instead of thumbnails.
         build =
           {
             previewers ? [ ],
@@ -77,31 +77,31 @@
             ];
             buildInputs = [ pkgs.oniguruma ];
             postInstall = ''
-              installShellCompletion --cmd lx \
-                --bash <($out/bin/lx --completions bash) \
-                --zsh <($out/bin/lx --completions zsh) \
-                --fish <($out/bin/lx --completions fish)
-              install -Dm644 skills/lx/SKILL.md $out/share/lx/skills/lx/SKILL.md
-              remove-references-to -t ${minimal} $out/bin/lx
+              installShellCompletion --cmd eyo \
+                --bash <($out/bin/eyo completions bash) \
+                --zsh <($out/bin/eyo completions zsh) \
+                --fish <($out/bin/eyo completions fish)
+              install -Dm644 skills/eyo/SKILL.md $out/share/eyo/skills/eyo/SKILL.md
+              remove-references-to -t ${minimal} $out/bin/eyo
               ${pkgs.lib.optionalString (
                 previewers != [ ]
-              ) "wrapProgram $out/bin/lx --suffix PATH : ${pkgs.lib.makeBinPath previewers}"}
+              ) "wrapProgram $out/bin/eyo --suffix PATH : ${pkgs.lib.makeBinPath previewers}"}
             '';
             meta = {
               inherit (manifest) description;
               license = pkgs.lib.licenses.mit;
-              mainProgram = "lx";
+              mainProgram = "eyo";
             };
           };
-        lx = build { inherit previewers; };
+        eyo = build { inherit previewers; };
       in
       {
         packages = {
-          default = lx;
+          default = eyo;
           minimal = build { };
         };
 
-        apps.default = flake-utils.lib.mkApp { drv = lx; };
+        apps.default = flake-utils.lib.mkApp { drv = eyo; };
 
         devShells.default = pkgs.mkShell {
           packages = [
@@ -121,7 +121,7 @@
       }
     )
     // {
-      overlays.default = final: _: { lx = self.packages.${final.stdenv.hostPlatform.system}.default; };
+      overlays.default = final: _: { eyo = self.packages.${final.stdenv.hostPlatform.system}.default; };
 
       homeModules.default = import ./nix/home-manager.nix self;
       homeManagerModules.default = self.homeModules.default;

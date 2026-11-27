@@ -1,4 +1,4 @@
-# programs.lx for NixOS: system-wide, for every interactive shell.
+# programs.eyo for NixOS: system-wide, for every interactive shell.
 self:
 {
   config,
@@ -8,14 +8,14 @@ self:
 }:
 
 let
-  cfg = config.programs.lx;
+  cfg = config.programs.eyo;
   shared = import ./options.nix {
     inherit lib pkgs;
     package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
   };
 in
 {
-  options.programs.lx = shared.options;
+  options.programs.eyo = shared.options;
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ cfg.package ];

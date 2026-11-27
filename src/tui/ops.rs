@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     fn finder_style_copies() {
-        let dir = std::env::temp_dir().join(format!("lx-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("eyo-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.txt");
         fs::write(&file, "x").unwrap();

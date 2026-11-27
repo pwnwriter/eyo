@@ -16,7 +16,17 @@ pub fn pretty(path: &Path) -> String {
     abs.display().to_string()
 }
 
-/// A short, actionable reason: `srx: no such file or directory (did you mean src?)`.
+/// `$EYO_DATA_DIR`, else `$XDG_DATA_HOME/eyo`: the jump database and approvals.
+pub fn data_dir() -> Option<PathBuf> {
+    let var = |k| std::env::var_os(k).map(PathBuf::from).filter(|p| p.is_absolute());
+    var("EYO_DATA_DIR").or_else(|| {
+        var("XDG_DATA_HOME")
+            .or_else(|| std::env::home_dir().map(|h| h.join(".local/share")))
+            .map(|d| d.join("eyo"))
+    })
+}
+
+/// A short, actionable reason:`srx: no such file or directory (did you mean src?)`.
 pub fn explain(path: &Path, e: &io::Error) -> String {
     let reason = match e.kind() {
         io::ErrorKind::NotFound => "no such file or directory".to_owned(),
@@ -44,7 +54,7 @@ fn suggest(path: &Path) -> Option<PathBuf> {
 }
 
 /// Levenshtein distance.
-fn distance(a: &str, b: &str) -> usize {
+pub fn distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
     for (i, ca) in a.chars().enumerate() {
@@ -58,7 +68,7 @@ fn distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-fn normalize(path: &Path) -> PathBuf {
+pub fn normalize(path: &Path) -> PathBuf {
     path.components().fold(PathBuf::new(), |mut out, part| {
         match part {
             Component::CurDir => {}

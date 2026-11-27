@@ -1,7 +1,7 @@
 # The part of direnv's stdlib that .envrc files actually use.
 
-log_status() { echo "lx: $*" >&2; }
-log_error() { echo "lx: error: $*" >&2; }
+log_status() { echo "eyo: $*" >&2; }
+log_error() { echo "eyo: error: $*" >&2; }
 has() { type "$1" &>/dev/null; }
 expand_path() { if [[ $1 == /* ]]; then echo "$1"; else echo "$PWD/${1#./}"; fi; }
 strict_env() { set -euo pipefail; }
@@ -9,8 +9,8 @@ unstrict_env() { set +euo pipefail; }
 
 watch_file() {
   local f
-  for f in "$@"; do LX_WATCH="${LX_WATCH:+$LX_WATCH:}$(expand_path "$f")"; done
-  export LX_WATCH
+  for f in "$@"; do EYO_WATCH="${EYO_WATCH:+$EYO_WATCH:}$(expand_path "$f")"; done
+  export EYO_WATCH
 }
 
 path_add() {
@@ -73,22 +73,22 @@ use() { local what=$1; shift; "use_$what" "$@"; }
 use_flake() {
   watch_file flake.nix flake.lock devshell.toml
   local rc
-  rc=$("$LX_BIN" --use-flake "${1:-.}") && _lx_import "$rc"
+  rc=$("$EYO_BIN" env use-flake "${1:-.}") && _eyo_import "$rc"
 }
 use_nix() {
   local file=${1:-}
   [[ -z $file ]] && { [[ -f shell.nix ]] && file=shell.nix || file=default.nix; }
   watch_file "$file"
   local rc
-  rc=$("$LX_BIN" --use-nix "$file") && _lx_import "$rc"
+  rc=$("$EYO_BIN" env use-nix "$file") && _eyo_import "$rc"
 }
 
 # Nix's dev-env script points these at a build sandbox; keep the user's.
-_lx_import() {
+_eyo_import() {
   local v saved=()
-  for v in TMP TMPDIR TEMP TEMPDIR NIX_BUILD_TOP; do saved+=("$v=${!v-__lx_unset__}"); done
+  for v in TMP TMPDIR TEMP TEMPDIR NIX_BUILD_TOP; do saved+=("$v=${!v-__eyo_unset__}"); done
   source "$1"
   for v in "${saved[@]}"; do
-    if [[ ${v#*=} == __lx_unset__ ]]; then unset "${v%%=*}"; else export "$v"; fi
+    if [[ ${v#*=} == __eyo_unset__ ]]; then unset "${v%%=*}"; else export "$v"; fi
   done
 }

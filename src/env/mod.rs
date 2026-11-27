@@ -16,15 +16,15 @@ use serde::{Deserialize, Serialize};
 
 pub use shell::Shell;
 
-const STATE: &str = "LX_ENV";
-const WATCH: &str = "LX_WATCH";
+const STATE: &str = "EYO_ENV";
+const WATCH: &str = "EYO_WATCH";
 const STDLIB: &str = include_str!("stdlib.sh");
 
 /// Never touched: the shell owns these.
 const IGNORED: &[&str] = &[
     STATE,
     WATCH,
-    "LX_BIN",
+    "EYO_BIN",
     "OSC7577_TOKEN",
     "PWD",
     "OLDPWD",
@@ -41,7 +41,7 @@ const IGNORED: &[&str] = &[
 
 type Env = BTreeMap<String, String>;
 
-/// What is loaded, kept in `$LX_ENV` between prompts.
+/// What is loaded, kept in `$EYO_ENV` between prompts.
 #[derive(Default, Serialize, Deserialize)]
 struct State {
     rc: Option<PathBuf>,
@@ -91,7 +91,7 @@ pub fn diff(shell: Shell) -> io::Result<()> {
             let key = (rc.clone(), mtime(&rc));
             if state.blocked.as_ref() != Some(&key) {
                 eprintln!(
-                    "lx: {} is blocked. Run `lx --allow` to approve it",
+                    "eyo: {} is blocked. Run `eyo env allow` to approve it",
                     crate::fs::pretty(&rc)
                 );
             }
@@ -111,7 +111,7 @@ pub fn diff(shell: Shell) -> io::Result<()> {
                 (State { rc: Some(rc), watch, prev, blocked: None }, target)
             }
             Err(e) => {
-                eprintln!("lx: {}: {e}", crate::fs::pretty(&rc));
+                eprintln!("eyo: {}: {e}", crate::fs::pretty(&rc));
                 // Watch it anyway, so a fix triggers a retry rather than every prompt.
                 let watch = vec![(rc.clone(), mtime(&rc))];
                 (State { watch, rc: Some(rc), ..State::default() }, base)
@@ -132,7 +132,7 @@ pub fn diff(shell: Shell) -> io::Result<()> {
         shell.unset(STATE)
     };
     if state.rc.is_some() && next.rc.is_none() {
-        eprintln!("lx: unloaded");
+        eprintln!("eyo: unloaded");
     }
     writeln!(io::stdout().lock(), "{out}")
 }
@@ -152,13 +152,13 @@ pub fn allow(path: &Path) -> io::Result<()> {
         None if dir.join("flake.nix").exists() => {
             let rc = dir.join(".envrc");
             std::fs::write(&rc, "use flake\n")?;
-            eprintln!("lx: wrote {} with `use flake`", crate::fs::pretty(&rc));
+            eprintln!("eyo: wrote {} with `use flake`", crate::fs::pretty(&rc));
             rc
         }
         None => return Err(io::Error::new(io::ErrorKind::NotFound, "no .envrc here or above")),
     };
     allow::allow(&rc)?;
-    eprintln!("lx: allowed {}", crate::fs::pretty(&rc));
+    eprintln!("eyo: allowed {}", crate::fs::pretty(&rc));
     Ok(())
 }
 
@@ -166,7 +166,7 @@ pub fn deny(path: &Path) -> io::Result<()> {
     let rc = find(&std::path::absolute(path)?)
         .ok_or_else(|| io::Error::other("no .envrc here or above"))?;
     allow::deny(&rc)?;
-    eprintln!("lx: blocked {}", crate::fs::pretty(&rc));
+    eprintln!("eyo: blocked {}", crate::fs::pretty(&rc));
     Ok(())
 }
 
@@ -189,15 +189,15 @@ fn find(dir: &Path) -> Option<PathBuf> {
 fn run(rc: &Path, base: &Env) -> io::Result<(Env, Vec<(PathBuf, u64)>)> {
     let dir = rc.parent().unwrap_or(Path::new("/"));
     let script = format!(
-        "{STDLIB}\ncd -- \"$1\" || exit 1\nsource ./.envrc >&2 || exit 1\nexec \"$LX_BIN\" --env-dump"
+        "{STDLIB}\ncd -- \"$1\" || exit 1\nsource ./.envrc >&2 || exit 1\nexec \"$EYO_BIN\" env dump"
     );
     let out = Command::new("bash")
-        .args(["--noprofile", "--norc", "-c", &script, "lx-env"])
+        .args(["--noprofile", "--norc", "-c", &script, "eyo-env"])
         .arg(dir)
         .env_clear()
         .envs(base)
         .env_remove("OSC7577_TOKEN")
-        .env("LX_BIN", std::env::current_exe()?)
+        .env("EYO_BIN", std::env::current_exe()?)
         .stdin(Stdio::null())
         .stderr(Stdio::inherit())
         .output()?;
@@ -249,7 +249,7 @@ fn managed(key: &str) -> bool {
         && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// `lx: loaded ~/proj/.envrc +FOO ~PATH`, like direnv.
+/// `eyo: loaded ~/proj/.envrc +FOO ~PATH`, like direnv.
 fn loaded(rc: &Path, prev: &BTreeMap<String, Option<String>>) {
     let (mut added, mut changed): (Vec<_>, Vec<_>) = prev.iter().partition(|(_, v)| v.is_none());
     added.truncate(12);
@@ -261,7 +261,7 @@ fn loaded(rc: &Path, prev: &BTreeMap<String, Option<String>>) {
         .collect();
     let more = prev.len().saturating_sub(names.len());
     let more = if more > 0 { format!(" +{more} more") } else { String::new() };
-    eprintln!("lx: loaded {} {}{more}", crate::fs::pretty(rc), names.join(" "));
+    eprintln!("eyo: loaded {} {}{more}", crate::fs::pretty(rc), names.join(" "));
 }
 
 fn mtime(path: &Path) -> u64 {

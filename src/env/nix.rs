@@ -41,7 +41,7 @@ pub fn env(source: &Source) -> io::Result<PathBuf> {
         return Ok(rc);
     }
 
-    eprintln!("lx: building the {label} dev shell…");
+    eprintln!("eyo: building the {label} dev shell…");
     let mut nix = Command::new("nix");
     nix.args(["--extra-experimental-features", "nix-command flakes", "print-dev-env", "--profile"])
         .arg(&profile)
@@ -58,7 +58,7 @@ pub fn env(source: &Source) -> io::Result<PathBuf> {
         std::fs::rename(&tmp, &rc)?;
         Ok(rc)
     } else if built.is_some() {
-        eprintln!("lx: the build failed, keeping the previous environment");
+        eprintln!("eyo: the build failed, keeping the previous environment");
         Ok(rc)
     } else {
         Err(io::Error::other("nix print-dev-env failed"))

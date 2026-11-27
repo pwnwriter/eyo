@@ -1,38 +1,104 @@
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::Read;
 use std::path::PathBuf;
-
-use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use crate::fs::{self, Entry, Kind, Order, SortKey, archive};
 use crate::render::highlight::Highlighter;
 use crate::ui::fmt;
 use crate::ui::theme::{self, ansi};
+use crate::view::look;
 
-/// Text shown in the preview pane, rebuilt only when the target changes.
-#[derive(Default)]
+type Key = (PathBuf, u16, u16, bool);
+
+/// Everything the preview pane shows for one entry, built off the main thread.
+pub struct Preview {
+    /// The top of the pane: code, or what is inside a folder or archive.
+    /// Empty for images and other files shown as a thumbnail.
+    pub body: Vec<String>,
+    /// The name and `kind · size`, styled.
+    pub titles: [String; 2],
+    /// The Information rows, Finder style.
+    pub fields: Vec<(&'static str, String)>,
+}
+
+/// Previews built in the background and kept, so moving the cursor never
+/// waits on a disk read, a highlighter or an archive listing.
 pub struct Previews {
-    key: Option<(PathBuf, u16, u16, bool)>,
-    lines: Vec<String>,
+    ready: HashMap<Key, Option<Arc<Preview>>>,
+    generation: u64,
+    tx: Sender<(u64, Key, Preview)>,
+    rx: Receiver<(u64, Key, Preview)>,
 }
 
 impl Previews {
-    pub fn lines(&mut self, entry: &Entry, width: u16, height: u16, hidden: bool) -> &[String] {
-        let key = (entry.path.clone(), width, height, hidden);
-        if self.key.as_ref() != Some(&key) {
-            self.lines = match entry.kind() {
-                Kind::Folder => folder(entry, width.into(), height.into(), hidden),
-                Kind::Archive => archive(entry, width.into(), height.into()),
-                _ => text(entry, width.into(), height.into()),
-            };
-            self.key = Some(key);
-        }
-        &self.lines
+    pub fn new() -> Self {
+        let (tx, rx) = channel();
+        Self { ready: HashMap::new(), generation: 0, tx, rx }
     }
 
-    pub fn invalidate(&mut self) {
-        self.key = None;
+    /// The preview if it is ready; otherwise start building it.
+    pub fn want<'s>(
+        &mut self,
+        scope: &rayon::Scope<'s>,
+        entry: &Entry,
+        width: u16,
+        height: u16,
+        hidden: bool,
+    ) -> Option<Arc<Preview>> {
+        let key = (entry.path.clone(), width, height, hidden);
+        if let Some(ready) = self.ready.get(&key) {
+            return ready.clone();
+        }
+        if self.ready.len() > 512 {
+            self.ready.retain(|_, p| p.is_none());
+        }
+        self.ready.insert(key.clone(), None);
+        let (tx, entry, generation) = (self.tx.clone(), entry.clone(), self.generation);
+        scope.spawn(move |_| {
+            let preview = build(&entry, width.into(), height.into(), hidden);
+            let _ = tx.send((generation, key, preview));
+        });
+        None
     }
+
+    /// Take finished previews; true if any arrived.
+    pub fn collect(&mut self) -> bool {
+        let mut any = false;
+        while let Ok((generation, key, preview)) = self.rx.try_recv() {
+            if generation == self.generation {
+                self.ready.insert(key, Some(Arc::new(preview)));
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// Forget everything, after files changed or the pane resized.
+    pub fn invalidate(&mut self) {
+        self.generation += 1;
+        self.ready.clear();
+    }
+}
+
+/// Rows the thumbnail gets in a pane `height` tall; fixed per height, so
+/// thumbnails rendered ahead of time fit when the cursor arrives.
+pub fn hero_rows(height: u16) -> u16 {
+    (height * 11 / 20).max(4).min(height)
+}
+
+fn build(entry: &Entry, width: usize, height: usize, hidden: bool) -> Preview {
+    let inner = width.saturating_sub(4);
+    let body = match entry.kind() {
+        Kind::Folder => folder(entry, inner, height, hidden),
+        _ if archive::is_archive(&entry.path) => archive(entry, inner, height),
+        Kind::Code | Kind::Prose | Kind::Empty => text(entry, inner, height),
+        _ => Vec::new(),
+    };
+    let (title, subtitle) = look::titles(entry, hidden, width);
+    Preview { body, titles: [title, subtitle], fields: look::fields(entry) }
 }
 
 pub fn is_textual(entry: &Entry) -> bool {
@@ -44,6 +110,9 @@ fn text(entry: &Entry, width: usize, height: usize) -> Vec<String> {
     let mut buf = Vec::with_capacity(16 << 10);
     if File::open(&entry.path).and_then(|f| f.take(128 << 10).read_to_end(&mut buf)).is_err() {
         return vec![format!("{}cannot read{}", ansi::DIM, ansi::RESET)];
+    }
+    if buf.is_empty() {
+        return vec![format!("{}empty file{}", ansi::subtle(), ansi::RESET)];
     }
     let text = String::from_utf8_lossy(&buf);
     let muted = ansi::fg(theme::get().muted);

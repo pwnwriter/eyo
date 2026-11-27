@@ -34,7 +34,7 @@ pub fn show(out: &mut impl Write, roots: &[PathBuf], all: bool) -> io::Result<bo
     let mut ok = true;
     for root in roots {
         if let Err(e) = root.metadata() {
-            eprintln!("lx: {}", fs::explain(root, &e));
+            eprintln!("eyo: {}", fs::explain(root, &e));
             ok = false;
             continue;
         }

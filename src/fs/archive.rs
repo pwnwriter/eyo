@@ -107,7 +107,7 @@ pub fn list(path: &Path, limit: usize) -> io::Result<Vec<Item>> {
 /// the archive's own top folder when it has one, else a folder named after
 /// the archive. Nothing existing is ever overwritten.
 pub fn unpack(path: &Path, into: &Path) -> io::Result<Summary> {
-    let staging = into.join(format!(".lx-unpack-{}-{}", std::process::id(), stem(path)));
+    let staging = into.join(format!(".eyo-unpack-{}-{}", std::process::id(), stem(path)));
     if let Err(e) = extract(path, &staging) {
         let _ = std::fs::remove_dir_all(&staging);
         return Err(e);
@@ -144,7 +144,7 @@ pub fn unpacked(path: &Path) -> io::Result<PathBuf> {
     let stamp = format!("{}:{}:{}", path.display(), meta.len(), meta.mtime());
     let home = super::cache::home().ok_or(io::ErrorKind::NotFound)?;
     let root = home.join("archives").join(format!("{:016x}", super::cache::fnv(stamp.as_bytes())));
-    let done = root.join(".lx-unpacked");
+    let done = root.join(".eyo-unpacked");
     if !done.exists() {
         if root.exists() {
             std::fs::remove_dir_all(&root)?;
@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn unpacks_into_one_tidy_folder() {
-        let dir = std::env::temp_dir().join(format!("lx-archive-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("eyo-archive-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 

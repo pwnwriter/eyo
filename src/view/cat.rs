@@ -19,7 +19,7 @@ pub fn paths(paths: &[PathBuf], ctx: &Ctx, paging: Paging) -> io::Result<bool> {
         .filter_map(|path| match path.metadata() {
             Ok(_) => Some(Entry::new(path.clone(), name(path))),
             Err(e) => {
-                eprintln!("lx: {}: {e}", path.display());
+                eprintln!("eyo: {}: {e}", path.display());
                 ok = false;
                 None
             }
@@ -35,7 +35,9 @@ pub fn paths(paths: &[PathBuf], ctx: &Ctx, paging: Paging) -> io::Result<bool> {
     }
 
     if entries.iter().all(is_text) {
-        let lines: usize = entries.iter().map(line_count).sum::<usize>() + 3 * entries.len();
+        let rows = usize::from(ctx.geo.rows);
+        let lines: usize =
+            entries.iter().map(|e| line_count(e, rows)).sum::<usize>() + 3 * entries.len();
         let open = match paging {
             Paging::Always => true,
             Paging::Never => false,
@@ -76,7 +78,7 @@ fn contents(out: &mut impl Write, entry: &Entry, cols: usize) -> io::Result<()> 
     let total: u64 = items.iter().map(|i| i.size).sum();
     writeln!(
         out,
-        "  {bold}{}{reset}  {subtle}{} · {} unpacked · lx -i to browse{reset}",
+        "  {bold}{}{reset}  {subtle}{} · {} unpacked · eyo open to browse{reset}",
         entry.name,
         fmt::count(files, "file"),
         fmt::size(total)
@@ -154,6 +156,16 @@ fn text(out: &mut impl Write, entry: &Entry, width: usize) -> io::Result<usize> 
     Ok(rows + 1)
 }
 
-fn line_count(entry: &Entry) -> usize {
-    std::fs::read(&entry.path).map_or(0, |b| b.iter().filter(|&&c| c == b'\n').count() + 1)
+/// Lines in the file, counting no further than `cap`: enough to decide
+/// whether it fits on screen without reading a huge file to the end.
+fn line_count(entry: &Entry, cap: usize) -> usize {
+    let Ok(mut file) = File::open(&entry.path) else { return 0 };
+    let (mut buf, mut lines) = (vec![0u8; 64 << 10], 1);
+    while lines <= cap {
+        match file.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => lines += buf[..n].iter().filter(|&&c| c == b'\n').count(),
+        }
+    }
+    lines
 }

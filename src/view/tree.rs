@@ -30,7 +30,7 @@ pub fn show(
             Ok(meta) if meta.is_dir() => one(out, root, depth, all)?,
             Ok(_) => writeln!(out, "  {}", root.display())?,
             Err(e) => {
-                eprintln!("lx: {}", fs::explain(root, &e));
+                eprintln!("eyo: {}", fs::explain(root, &e));
                 ok = false;
             }
         }

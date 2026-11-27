@@ -1,4 +1,4 @@
-# Working on lx
+# Working on eyo
 
 Rust 2024, stable ≥ 1.100. `nix develop` gives the toolchain plus clippy, nextest and the optional previewers.
 
@@ -11,15 +11,18 @@ nix build                        # the flake must keep building (git add new fil
 
 ## Layout
 
-- `main.rs` dispatches to `app::run`, which probes the terminal once and picks a view.
-- `cli.rs`: flags (clap derive) and `schema()` behind `--help-json`. Keep `schema()` in sync when adding JSON fields or environment variables.
+- `main.rs` dispatches to `app::run`, which runs a subcommand or, by default, probes the terminal once and picks a view.
+- `build.rs`: links release builds without PIE, so startup has nothing to relocate.
+- `cli.rs`: the default `ls` flags and the subcommands (clap derive), and `schema()` behind `eyo schema`. Keep `schema()` in sync when adding commands, JSON fields or environment variables.
+- `init.rs`: `eyo init <shell>`: one hook (env loading plus jump visits) and the `z`, `zi` and cd-on-exit functions.
+- `jump/`: frecent folders like zoxide: an append-only log (`mod.rs`), the inline picker (`pick.rs`), importing zoxide and z (`import.rs`).
 - `fs/`: entries, kinds, sorting, the thumbnail cache, git (`marks` for line bars, `status` for JSON), archives, `explain` for error messages.
 - `term/`: geometry, the one-round-trip probe, kitty graphics, the alternate screen, `Plain` (strips escapes for pipes), OSC 7577 `Resume`.
 - `render/`: thumbnails drawn with tiny-skia, plus syntect highlighting.
 - `view/`: grid, list, Quick Look, cat, plain and json output, plus the small tools: `tree`, `du`, `stats`, `hex`.
 - `fs/walk.rs`: the `.gitignore`-aware walker (the `ignore` crate) that tree and stats share.
 - `env/`: the built-in direnv: shell hooks, `.envrc` loading and diffing (`mod.rs`), approvals (`allow.rs`), cached Nix shells (`nix.rs`), and the bash stdlib (`stdlib.sh`).
-- `viewer.rs`: the full-screen reader. `tui/`: the `lx -i` file manager (state, tabs, keys, mouse, draw, ops).
+- `viewer.rs`: the full-screen reader. `tui/`: the `eyo open` file manager (state, tabs, keys, mouse, draw, background previews, ops).
 
 ## Conventions
 

@@ -20,10 +20,10 @@ pub fn pdf(canvas: &mut Pixmap, area: Rect, path: &Path) -> Result<()> {
     let tool = PDFTOPPM.as_ref().context("pdftoppm not installed")?;
     let size = area.width().max(area.height()).ceil() as u32 * 2;
     // Some pdftoppm versions take `-` as a file name when given -singlefile,
-    // and would drop a `-.png` wherever lx runs, so render to a private file.
+    // and would drop a `-.png` wherever eyo runs, so render to a private file.
     static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let stem = std::env::temp_dir().join(format!("lx-pdf-{}-{n}", std::process::id()));
+    let stem = std::env::temp_dir().join(format!("eyo-pdf-{}-{n}", std::process::id()));
     let status = Command::new(tool)
         .args(["-f", "1", "-l", "1", "-singlefile", "-png", "-scale-to"])
         .arg(size.to_string())

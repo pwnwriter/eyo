@@ -1,88 +1,113 @@
 <div align="center">
 
-# lx
+# eyo
 
-**`ls`, `bat`, yazi and direnv in one fast binary, with real previews of your files.**
+**`ls`, `bat`, yazi, zoxide and direnv in one fast binary, with real previews of your files.**
 
 [![Rust 1.100](https://img.shields.io/badge/rust-1.100-orange?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Edition 2024](https://img.shields.io/badge/edition-2024-orange)](https://doc.rust-lang.org/edition-guide/rust-2024/)
 [![Nix flake](https://img.shields.io/badge/nix-flake-5277C3?logo=nixos&logoColor=white)](#-nix)
 [![Home Manager](https://img.shields.io/badge/home--manager-module-5277C3?logo=nixos&logoColor=white)](#home-manager)
-[![Binary size](https://img.shields.io/badge/binary-9%20MB-success)](#-fast)
+[![Binary size](https://img.shields.io/badge/binary-8.4%20MB-success)](#-fast)
 [![Kitty graphics](https://img.shields.io/badge/kitty-graphics%20protocol-blueviolet)](https://sw.kovidgoyal.net/kitty/graphics-protocol/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[Features](#-what-it-replaces) · [File manager](#-file-manager-lx--i) · [Viewer](#-viewer-lx-filers) ·
-[Tools](#-small-tools) · [direnv](#-direnv-and-nix-direnv-built-in) · [Agents](#-for-scripts-and-agents) · [Install](#-nix)
+[Commands](#-commands) · [Setup](#-one-line-setup) · [File manager](#-file-manager-eyo-open) ·
+[Viewer](#-viewer-eyo-filers) · [Jump](#-jump-eyo-jump) · [Tools](#-small-tools) · [direnv](#-direnv-and-nix-direnv-built-in) ·
+[Agents](#-for-scripts-and-agents) · [Install](#-nix)
 
-<img src="assets/manager.gif" alt="lx -i: moving through files with live previews, entering a folder, switching to the grid" width="860">
+<img src="assets/manager.gif" alt="eyo open: moving through files with live previews, entering a folder, switching to the grid" width="860">
 
 </div>
 
 ---
 
-lx draws actual thumbnails in your terminal: images, PDF pages, video frames, a minimap of your code, and folders that
+eyo draws actual thumbnails in your terminal: images, PDF pages, video frames, a minimap of your code, and folders that
 show what's inside. It works in any terminal that speaks the
 [kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) (kitty, Ghostty, WezTerm, Konsole, Rex, …)
 and falls back to clean text everywhere else.
 
 ```sh
-nix run github:pwnwriter/lsx            # a Finder-style grid of the current folder
-nix run github:pwnwriter/lsx -- -i      # the file manager
+nix run github:pwnwriter/lsx              # a Finder-style grid of the current folder
+nix run github:pwnwriter/lsx -- open      # the file manager
 ```
 
 <p align="center">
-  <img src="assets/grid.png" alt="lx: a grid with folder icons and real thumbnails of a video, photos, a PDF page, code and an archive" width="900">
+  <img src="assets/grid.png" alt="eyo: a grid with folder icons and real thumbnails of a video, photos, a PDF page, code and an archive" width="900">
 </p>
 
-## ✨ What it replaces
+## ✨ Commands
 
-| Command         | Instead of             | What you get                                                                   |
-| :-------------- | :--------------------- | :----------------------------------------------------------------------------- |
-| `lx`            | `ls`, eza              | A Finder-style grid of thumbnails                                              |
-| `lx -l`         | `ls -l`                | Icons with Size · Kind · Date Modified, zebra stripes, clickable names         |
-| `lx -G`         |                        | Grouped like Finder: Folders, Images, Documents, Code, Media, …                |
-| `lx file.rs`    | `bat`, `less`          | Highlighted source with git change bars, in lx's own viewer when it's long     |
-| `lx -p FILE…`   | Quick Look             | A big preview with a Get Info panel                                            |
-| `lx -i`         | yazi, ranger           | A file manager with live previews, tabs, mouse and touch, archives, file ops   |
-| `lx -T`         | `tree`, `eza -T`       | A tree with git state and sizes that skips what git ignores                    |
-| `lx --du`       | `du`, dust, ncdu       | What takes the space, largest first, with bars, sized on every core            |
-| `lx --stats`    | tokei, cloc            | Files, lines, blank lines and size per language                                |
-| `lx --hex FILE` | hexyl, `xxd`           | A coloured hex dump that collapses repeated rows                               |
-| `lx --hook zsh` | direnv, nix-direnv     | `.envrc` loading with cached, GC-rooted Nix shells                             |
-| `lx --json`     | parsing `ls`           | One JSON object per file, with kind, size, line count, image size and git state |
+Plain `eyo` lists folders and prints files. Everything else is a subcommand with its own flags; `eyo <command> --help`
+shows them.
+
+| Command            | Instead of          | What you get                                                                    |
+| :----------------- | :------------------ | :------------------------------------------------------------------------------ |
+| `eyo`              | `ls`, eza           | A Finder-style grid of thumbnails                                               |
+| `eyo -l`           | `ls -l`             | Icons with Size · Kind · Date Modified, zebra stripes, clickable names          |
+| `eyo -G`           |                     | Grouped like Finder: Folders, Images, Documents, Code, Media, …                 |
+| `eyo file.rs`      | `bat`, `less`       | Highlighted source with git change bars, in eyo's own reader when it's long     |
+| `eyo look FILE…`   | Quick Look          | A big preview with a Get Info panel                                             |
+| `eyo open`         | yazi, ranger        | A file manager with Finder-style previews, tabs, mouse and touch, archives      |
+| `eyo jump`         | zoxide, z           | Jump to the folders you use most; imports zoxide's database on first use        |
+| `eyo tree`         | `tree`, `eza -T`    | A tree with git state and sizes that skips what git ignores                     |
+| `eyo du`           | `du`, dust, ncdu    | What takes the space, largest first, with bars, sized on every core             |
+| `eyo stats`        | tokei, cloc         | Files, lines, blank lines and size per language                                 |
+| `eyo hex FILE`     | hexyl, `xxd`        | A coloured hex dump that collapses repeated rows                                |
+| `eyo env`          | direnv, nix-direnv  | `.envrc` loading with cached, GC-rooted Nix shells                              |
+| `eyo --json`       | parsing `ls`        | One JSON object per file, with kind, size, line count, image size and git state |
 
 <table>
 <tr>
-<td><img src="assets/list.png" alt="lx -l: list view with icons, sizes, kinds and dates"></td>
-<td><img src="assets/light.png" alt="lx in a light terminal: the theme switches automatically"></td>
+<td><img src="assets/list.png" alt="eyo -l: list view with icons, sizes, kinds and dates"></td>
+<td><img src="assets/light.png" alt="eyo in a light terminal: the theme switches automatically"></td>
 </tr>
 <tr>
-<td align="center"><code>lx -l</code></td>
+<td align="center"><code>eyo -l</code></td>
 <td align="center">the same grid in a light terminal</td>
 </tr>
 </table>
 
 > [!TIP]
-> The theme follows your terminal's background colour automatically, light or dark. lx asks the terminal in the same
+> The theme follows your terminal's background colour automatically, light or dark. eyo asks the terminal in the same
 > round trip it uses to detect graphics support, so it costs nothing extra. `--theme light|dark` overrides it.
 
-## 🗂 File manager: `lx -i`
+## 🚀 One-line setup
 
-A list with live thumbnails beside a large preview of whatever is selected: images, video frames, highlighted code,
-folder contents, **archive contents without unpacking** (zip, tar, `.tar.gz` `.xz` `.zst` `.bz2`) and Get Info.
+```sh
+eval "$(eyo init zsh)"      # in ~/.zshrc · bash: eyo init bash · fish: eyo init fish | source
+```
+
+That one line gives you:
+
+| You type   | What happens                                                                 |
+| :--------- | :--------------------------------------------------------------------------- |
+| `cd proj`  | its `.envrc` loads (and unloads when you leave), and the visit is remembered  |
+| `z proj`   | jump to the best match for `proj`, from anywhere                              |
+| `zi`       | pick a folder from a list as you type                                        |
+| `l`        | the file manager; quit with `q` and your shell is in the folder you were in   |
+
+Rename or drop any of them: `eyo init zsh --cmd j --open y`, `--cmd none`, `--open none`, `--no-env`.
+
+## 🗂 File manager: `eyo open`
+
+A list with live thumbnails beside a **Finder-style preview**: a large thumbnail for images, PDFs and video, a card
+with the highlighted code or a folder's contents, then the name, the kind and an Information table. Archives show what's
+inside **without unpacking** (zip, tar, `.tar.gz` `.xz` `.zst` `.bz2`).
 
 <p align="center">
-  <img src="assets/manager.png" alt="lx -i: the file list beside a large image preview and a Get Info panel" width="900">
+  <img src="assets/manager.png" alt="eyo open: the file list beside a large image preview and a Get Info panel" width="900">
 </p>
 
+- **Instant.** Previews are built in the background and cached, the items around the cursor ahead of time, and a held
+  key moves the cursor at full speed: frames never queue up behind it.
 - **Mouse and touch.** Click to select, then click the selected item again to open it. That makes a double-click work,
   and so does a second tap on a phone terminal (Termux, Blink). Breadcrumbs and tabs are clickable, and a middle click
   opens a folder in a new tab.
 - **Tabs**, like a browser: `t` opens one, `1`–`9` jump, `Ctrl-w` closes.
-- **Copy here, paste in another lx.** The clipboard is shared between running sessions, like yazi's.
+- **Copy here, paste in another eyo.** The clipboard is shared between running sessions, like yazi's.
 - **Archives are folders.** Enter a zip or tarball and browse it with thumbnails; `e` extracts it.
-- **Resizing** waits for you to stop dragging, then redraws once.
+- **`eyo open proj`** opens `proj` here, or, if there's none, the folder `z proj` would take you to.
 - **Survives terminal restarts** in terminals that support the
   [Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume) (OSC 7577, for example Rex).
 
@@ -99,7 +124,7 @@ folder contents, **archive contents without unpacking** (zip, tar, `.tar.gz` `.x
 | `/` `Esc`             | filter as you type, clear                                       |
 | `.` `s` `S`           | hidden files, cycle sort, reverse                               |
 | `Space` `^a`          | mark, mark all                                                  |
-| `y` `x` `p`           | copy, cut, paste (works across lx sessions)                     |
+| `y` `x` `p`           | copy, cut, paste (works across eyo sessions)                    |
 | `r` `a` `d`           | rename, create (end with `/` for a folder), move to Trash       |
 | `e`                   | extract an archive next to itself                               |
 | `E` `o`               | edit in `$EDITOR`, open with the default app                    |
@@ -118,92 +143,117 @@ folder contents, **archive contents without unpacking** (zip, tar, `.tar.gz` `.x
 
 </details>
 
-> [!NOTE]
-> **cd on quit.** Use `l` instead of `lx -i` and your shell lands in the folder you were in. The Nix modules set this
-> up for you. By hand, add:
->
-> ```sh
-> l() { local f="$(mktemp)"; lx -i --cwd-file="$f" "$@"; [ -s "$f" ] && cd -- "$(cat "$f")"; rm -f "$f"; }
-> ```
-
 <details>
-<summary><b>Clicking names in plain <code>lx</code> output</b></summary>
+<summary><b>Clicking names in plain <code>eyo</code> output</b></summary>
 
-In the `lx` grid and `lx -l`, every name is a hyperlink to its file. In kitty, add this to
-`~/.config/kitty/open-actions.conf` and clicking a folder opens it in a new kitty tab running `lx -i`:
+In the `eyo` grid and `eyo -l`, every name is a hyperlink to its file. In kitty, add this to
+`~/.config/kitty/open-actions.conf` and clicking a folder opens it in a new kitty tab running `eyo open`:
 
 ```
 protocol file
 mime inode/directory
-action launch --type=tab --cwd=$FILE_PATH lx -i
+action launch --type=tab --cwd=$FILE_PATH eyo open
 ```
 
 </details>
 
-## 📖 Viewer: `lx file.rs`
+## 📖 Viewer: `eyo file.rs`
 
-lx's own reader, not `less`. It has padding on every side, highlighting with bat's grammars and themes, git change
+eyo's own reader, not `less`. It has padding on every side, highlighting with bat's grammars and themes, git change
 bars, wrapped long lines and search. Highlighting only covers what you've scrolled to, so huge files open instantly.
 
 <p align="center">
-  <img src="assets/viewer.png" alt="lx viewer.rs: highlighted Rust in lx's own full-screen reader" width="860">
+  <img src="assets/viewer.png" alt="eyo viewer.rs: highlighted Rust in eyo's own full-screen reader" width="860">
 </p>
+
+**Copying is one gesture.** Drag over lines and they're on your clipboard when you let go: the code exactly, without
+line numbers or change bars. Drag past the top or bottom edge and it keeps scrolling while you hold. Click a line,
+shift-click another to take everything between, `J` `K` to grow a selection, `y` to copy it again, `Y` for the whole
+file. It works over SSH too (OSC 52).
 
 `j` `k` scroll · `Space` `b` page · `g` `G` top/bottom · `/` search, `n` `N` next/previous · `e` edit · `Tab` next
 file · `q` close
 
-Files that fit on screen are printed inline; `--paging always|never` overrides that. In a pipe, `lx file` prints the
+Files that fit on screen are printed inline; `--paging always|never` overrides that. In a pipe, `eyo file` prints the
 raw bytes, exactly like `cat`.
+
+## 🧭 Jump: `eyo jump`
+
+zoxide's ranking and matching, so your habits carry over, and **your zoxide history comes with you**: the first time
+eyo jumps it imports zoxide's database (or z's).
+
+```sh
+z proj          # the best match: words in order, the last one in the folder's name
+z pr src        # ~/code/project/src
+z dwnl          # abbreviations work when nothing matches exactly: ~/Downloads
+z donwloads     # and so do small typos
+zi              # pick from a list, filtering as you type
+eyo jump -l pr  # every match with its score
+eyo jump --json # for scripts
+eyo jump forget ~/old/project
+```
+
+Faster than zoxide, measured over 300+ runs each:
+
+| Operation                    |    zoxide |     eyo |
+| :--------------------------- | --------: | ------: |
+| jump (`z proj`)              |    4.9 ms |  4.4 ms |
+| count a visit                |    4.7 ms |  3.9 ms |
+| on every `cd`, with direnv   | 2 programs | 1 program, 4.2 ms |
+
+- **One process per `cd`.** eyo's shell hook loads the `.envrc` and counts the visit in the same run; zoxide plus
+  direnv start two programs.
+- **Visits never rewrite the database.** It's an append-only log: a visit is a single write, so concurrent shells never
+  lose each other's history. It's compacted once it grows.
+- `EYO_JUMP_EXCLUDE=~/tmp/*:/mnt/*` keeps folders out (`$HOME` is left out by default).
 
 ## 🧰 Small tools
 
 The little things you reach for every day, in the same binary, with the same theme.
 
 ```sh
-lx -T -L 2 src     # tree, two levels deep (-a: include ignored and hidden files)
-lx --du ~/Downloads  # what takes the space
-lx --stats         # lines of code per language
-lx --hex app.bin   # hex dump
+eyo tree -L 2 src     # tree, two levels deep (-a: include ignored and hidden files)
+eyo du ~/Downloads    # what takes the space
+eyo stats             # lines of code per language
+eyo hex app.bin       # hex dump
 ```
 
 <table>
 <tr>
-<td width="40%" align="center"><img src="assets/tree.png" alt="lx -T: a tree with git marks and sizes"></td>
-<td width="60%" align="center"><img src="assets/du.png" alt="lx --du: disk usage with bars, largest first"></td>
+<td width="40%" align="center"><img src="assets/tree.png" alt="eyo tree: a tree with git marks and sizes"></td>
+<td width="60%" align="center"><img src="assets/du.png" alt="eyo du: disk usage with bars, largest first"></td>
 </tr>
 <tr>
-<td align="center"><code>lx -T</code></td>
-<td align="center"><code>lx --du</code></td>
+<td align="center"><code>eyo tree</code></td>
+<td align="center"><code>eyo du</code></td>
 </tr>
 <tr>
-<td colspan="2" align="center"><img src="assets/stats.png" alt="lx --stats: lines of code per language" width="760"><br><code>lx --stats</code></td>
+<td colspan="2" align="center"><img src="assets/stats.png" alt="eyo stats: lines of code per language" width="760"><br><code>eyo stats</code></td>
 </tr>
 <tr>
-<td colspan="2" align="center"><img src="assets/hex.png" alt="lx --hex: a coloured hex dump" width="720"><br><code>lx --hex</code></td>
+<td colspan="2" align="center"><img src="assets/hex.png" alt="eyo hex: a coloured hex dump" width="720"><br><code>eyo hex</code></td>
 </tr>
 </table>
 
-- **`-T`** marks git changes (`M` modified, `?` new, `•` a folder with changes inside), and every name is a clickable
+- **`tree`** marks git changes (`M` modified, `?` new, `•` a folder with changes inside), and every name is a clickable
   link.
-- **`--du`** counts real disk usage like `du`, without following symlinks, sizing subfolders in parallel.
-- **`--stats`** recognises languages with the same grammars as the viewer and skips binary files.
-- **`--hex`** colours bytes by kind (null, printable, whitespace, control, high), like hexyl.
+- **`du`** counts real disk usage like `du`, without following symlinks, sizing subfolders in parallel.
+- **`stats`** recognises languages with the same grammars as the viewer and skips binary files.
+- **`hex`** colours bytes by kind (null, printable, whitespace, control, high), like hexyl.
 - All four respect `.gitignore` where it makes sense, and print plain text in a pipe.
 
 ## 🌱 direnv and nix-direnv, built in
 
-```sh
-eval "$(lx --hook zsh)"     # bash: same with bash · fish: lx --hook fish | source
-```
+`eyo init` sets this up; on its own it's `eval "$(eyo env hook zsh)"`.
 
-Your `.envrc` files keep working, and **folders you already allowed in direnv stay allowed**: lx records approvals the
+Your `.envrc` files keep working, and **folders you already allowed in direnv stay allowed**: eyo records approvals the
 same way direnv does and reads direnv's list too.
 
-| Command       | What it does                                                                |
-| :------------ | :-------------------------------------------------------------------------- |
-| `lx --allow`  | approve the `.envrc` here; with only a `flake.nix`, write `use flake` first |
-| `lx --deny`   | block it again (editing an `.envrc` also blocks it until re-approved)       |
-| `lx --reload` | rebuild cached Nix shells and reload                                        |
+| Command          | What it does                                                                |
+| :--------------- | :-------------------------------------------------------------------------- |
+| `eyo env allow`  | approve the `.envrc` here; with only a `flake.nix`, write `use flake` first |
+| `eyo env deny`   | block it again (editing an `.envrc` also blocks it until re-approved)       |
+| `eyo env reload` | rebuild cached Nix shells and reload                                        |
 
 - **`use flake` and `use nix` work like nix-direnv.** The dev shell is built once, protected from
   `nix-collect-garbage`, and reused until `flake.nix`, `flake.lock` or `devshell.toml` change. A new shell loads it in
@@ -224,18 +274,19 @@ same way direnv does and reads direnv's list too.
 ## 🤖 For scripts and agents
 
 ```sh
-lx --json src | jq -r 'select(.git == "modified") | .path'       # changed files
-lx --json -a . | jq -r 'select(.kind == "image") | "\(.name) \(.width)x\(.height)"'
+eyo --json src | jq -r 'select(.git == "modified") | .path'       # changed files
+eyo --json -a . | jq -r 'select(.kind == "image") | "\(.name) \(.width)x\(.height)"'
+eyo jump --json proj | jq -r .path                               # frecent folders
 ```
 
 - **`--json`** prints one object per file: path, kind, description, size, item count, modified time, line count,
   image size, git state and tags.
-- **Clean pipes.** Piped output never contains escape sequences: `lx -l | cat` stays aligned.
-- **Helpful errors.** `lx: srx: no such file or directory (did you mean src?)`. Exit codes are 0 for success, 1 for
-  unreadable paths, 2 for usage errors.
-- **Self-describing.** `lx --help-json` lists every flag, exit code, JSON field and environment variable.
-- **Never hangs.** `TERM=dumb`, `CI` or `LX_GRAPHICS=never` skip the terminal check entirely.
-- **A ready-made skill.** [`skills/lx/SKILL.md`](skills/lx/SKILL.md) teaches Claude Code to use lx, and
+- **Clean pipes.** Piped output never contains escape sequences: `eyo -l | cat` stays aligned.
+- **Helpful errors.** `eyo: srx: no such file or directory (did you mean src?)`. Exit codes are 0 for success, 1 for
+  unreadable paths or no match, 2 for usage errors.
+- **Self-describing.** `eyo schema` lists every command, flag, exit code, JSON field and environment variable.
+- **Never hangs.** `TERM=dumb`, `CI` or `EYO_GRAPHICS=never` skip the terminal check entirely.
+- **A ready-made skill.** [`skills/eyo/SKILL.md`](skills/eyo/SKILL.md) teaches Claude Code to use eyo, and
   [`AGENTS.md`](AGENTS.md) is for agents working on this repo.
 
 ## ⚡ Fast
@@ -244,49 +295,53 @@ Measured on a folder with 3,200 entries, release build:
 
 | Command                          |   Time |
 | :------------------------------- | -----: |
-| `lx` (names, piped)              |  44 ms |
-| `lx -l`                          |  96 ms |
-| `lx --json`                      | 124 ms |
-| `lx` grid, thumbnails cached     | 141 ms |
-| `lx` grid in this repo           |   9 ms |
-| shell hook, nothing changed      |  ~3 ms |
+| `eyo` (names, piped)             |  44 ms |
+| `eyo -l`                         |  96 ms |
+| `eyo --json`                     | 124 ms |
+| `eyo` grid, thumbnails cached    | 141 ms |
+| `eyo` grid in this repo          |   9 ms |
+| shell hook, nothing changed      |  ~4 ms |
 
 - **One terminal round trip** detects graphics support, file transfer and the background colour.
 - **Every core** renders thumbnails in parallel, and they're cached on disk. Your terminal reads the cached PNGs **by
   path**, so the image data never travels through the terminal connection.
-- **Only what changed is redrawn** in `lx -i`: moving the cursor re-sends just the preview.
+- **Only what changed is redrawn** in `eyo open`: moving the cursor re-sends just the preview.
+- **Starts like a C program.** The release binary is linked at a fixed address, so the loader has nothing to relocate:
+  half a millisecond off every run, and every prompt.
 
 ## ❄️ Nix
 
 ```sh
-nix run github:pwnwriter/lsx -- -i    # try it
+nix run github:pwnwriter/lsx -- open    # try it
 nix profile install github:pwnwriter/lsx
-nix develop                          # Rust ≥ 1.100, rust-analyzer, clippy, nextest
+nix develop                            # Rust ≥ 1.100, rust-analyzer, clippy, nextest
 ```
 
-| Package   | Includes                                                                 |    Closure |
-| :-------- | :----------------------------------------------------------------------- | ---------: |
-| `default` | lx, completions, agent skill, PDF and video previewers (poppler, ffmpeg) |     367 MB |
-| `minimal` | lx, completions, agent skill; PDFs and videos get icons, not thumbnails  |      59 MB |
+| Package   | Includes                                                                  | Closure |
+| :-------- | :------------------------------------------------------------------------ | ------: |
+| `default` | eyo, completions, agent skill, PDF and video previewers (poppler, ffmpeg) |  365 MB |
+| `minimal` | eyo, completions, agent skill; PDFs and videos get icons, not thumbnails  |   57 MB |
 
 ### Home Manager
 
 ```nix
 {
-  inputs.lx.url = "github:pwnwriter/lsx";
+  inputs.eyo.url = "github:pwnwriter/lsx";
 
   # in your Home Manager config
-  imports = [ inputs.lx.homeModules.default ];
+  imports = [ inputs.eyo.homeModules.default ];
 
-  programs.lx = {
+  programs.eyo = {
     enable = true;
-    envHook = true;      # replaces direnv + nix-direnv (default)
-    cdFunction = "l";    # lx -i that cds on quit (default; null to skip)
-    lsAliases = false;   # ls -> lx, ll -> lx -l
-    agentSkill = false;  # ~/.claude/skills/lx for Claude Code
+    envHook = true;       # replaces direnv + nix-direnv (default)
+    jumpCommand = "z";    # z and zi, replacing zoxide (default; null to skip)
+    cdFunction = "l";     # eyo open that cds on quit (default; null to skip)
+    lsAliases = false;    # ls -> eyo, ll -> eyo -l
+    agentSkill = false;   # ~/.claude/skills/eyo for Claude Code
   };
 
-  programs.direnv.enable = false;  # lx takes over; you get a warning if both are on
+  programs.direnv.enable = false;  # eyo takes over; you get a warning if both are on
+  programs.zoxide.enable = false;
 }
 ```
 
@@ -296,14 +351,14 @@ Shell integration follows Home Manager's usual `enableBashIntegration`, `enableZ
 ### NixOS
 
 ```nix
-imports = [ inputs.lx.nixosModules.default ];
-programs.lx.enable = true;   # same options as above, except agentSkill
+imports = [ inputs.eyo.nixosModules.default ];
+programs.eyo.enable = true;   # same options as above, except agentSkill
 ```
 
 ### Overlay
 
 ```nix
-nixpkgs.overlays = [ inputs.lx.overlays.default ];   # gives you pkgs.lx
+nixpkgs.overlays = [ inputs.eyo.overlays.default ];   # gives you pkgs.eyo
 ```
 
 <details>
@@ -311,7 +366,7 @@ nixpkgs.overlays = [ inputs.lx.overlays.default ];   # gives you pkgs.lx
 
 ```sh
 cargo install --git https://github.com/pwnwriter/lsx    # needs Rust ≥ 1.100
-lx --completions zsh > ~/.zfunc/_lx                     # or bash, fish
+eyo completions zsh > ~/.zfunc/_eyo                     # or bash, fish
 ```
 
 For PDF and video thumbnails, install `poppler-utils` (`pdftoppm`) and `ffmpegthumbnailer`.

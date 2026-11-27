@@ -64,7 +64,7 @@ pub fn paths(out: &mut impl Write, paths: &[PathBuf]) -> io::Result<bool> {
                 dump(out, BufReader::with_capacity(1 << 16, file))?;
             }
             Err(e) => {
-                eprintln!("lx: {}", fs::explain(path, &e));
+                eprintln!("eyo: {}", fs::explain(path, &e));
                 ok = false;
             }
         }

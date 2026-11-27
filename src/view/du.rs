@@ -18,7 +18,7 @@ pub fn show(out: &mut impl Write, roots: &[PathBuf], cols: u16) -> io::Result<bo
             writeln!(out)?;
         }
         if let Err(e) = one(out, root, cols) {
-            eprintln!("lx: {}", fs::explain(root, &e));
+            eprintln!("eyo: {}", fs::explain(root, &e));
             ok = false;
         }
     }

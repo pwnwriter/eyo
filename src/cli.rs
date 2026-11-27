@@ -1,17 +1,100 @@
 use std::path::PathBuf;
 
-use clap::{CommandFactory, Parser, ValueEnum};
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
 use crate::env::Shell;
 use crate::fs::{Order, SortKey};
 
-/// `ls` with previews: a Finder-like grid for terminals that speak the kitty
-/// graphics protocol, such as kitty or Ghostty.
+/// ls with previews, a file manager, and the small tools around them: a
+/// Finder-like grid for terminals that speak the kitty graphics protocol.
 #[derive(Debug, Parser)]
-#[command(version, about)]
+#[command(name = "eyo", version, about, args_conflicts_with_subcommands = true)]
 pub struct Cli {
-    /// Files or directories to show.
+    #[command(subcommand)]
+    pub command: Option<Command>,
+
+    #[command(flatten)]
+    pub ls: Ls,
+
+    #[command(flatten)]
+    pub display: Display,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Quick Look: a big preview of each path with a Get Info panel.
+    Look {
+        #[arg(default_value = ".")]
+        paths: Vec<PathBuf>,
+    },
+
+    /// The interactive file manager.
+    Open {
+        dir: Option<PathBuf>,
+        /// Show entries starting with a dot.
+        #[arg(short, long)]
+        all: bool,
+        /// Write the last folder here on quit, for cd-on-exit.
+        #[arg(long, value_name = "FILE")]
+        cwd_file: Option<PathBuf>,
+    },
+
+    /// Tree view with git state and sizes, skipping what git ignores.
+    Tree {
+        #[arg(default_value = ".")]
+        paths: Vec<PathBuf>,
+        /// How many levels deep.
+        #[arg(short = 'L', long, value_name = "N")]
+        depth: Option<usize>,
+        /// Include what git ignores, and dotfiles.
+        #[arg(short, long)]
+        all: bool,
+    },
+
+    /// Disk usage of everything in a folder, largest first, like du and dust.
+    Du {
+        #[arg(default_value = ".")]
+        paths: Vec<PathBuf>,
+    },
+
+    /// Lines of code per language, like tokei, skipping what git ignores.
+    Stats {
+        #[arg(default_value = ".")]
+        paths: Vec<PathBuf>,
+        /// Include what git ignores, and dotfiles.
+        #[arg(short, long)]
+        all: bool,
+    },
+
+    /// Hex dump, like hexyl.
+    Hex {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+    },
+
+    /// Jump to a folder you use often, like zoxide: the best match for the keywords.
+    #[command(args_conflicts_with_subcommands = true)]
+    Jump(Jump),
+
+    /// Load .envrc files on cd, like direnv and nix-direnv.
+    #[command(subcommand)]
+    Env(Env),
+
+    /// The one line for your shell rc: env loading, jumping and cd-on-exit.
+    Init(Init),
+
+    /// Print shell completions.
+    Completions { shell: clap_complete::Shell },
+
+    /// Describe every command, flag, exit code and JSON field as JSON.
+    Schema,
+}
+
+/// The default command: list folders and print files.
+#[derive(Debug, Args)]
+pub struct Ls {
+    /// Files or folders to show.
     #[arg(default_value = ".")]
     pub paths: Vec<PathBuf>,
 
@@ -20,23 +103,11 @@ pub struct Cli {
     pub all: bool,
 
     /// List view: small icons with size, kind and date columns.
-    #[arg(short = 'l', long = "list", conflicts_with = "look")]
+    #[arg(short = 'l', long = "list")]
     pub list: bool,
 
-    /// Quick Look: a big preview of each path with a Get Info panel.
-    #[arg(short = 'p', long = "look")]
-    pub look: bool,
-
-    /// Interactive file manager.
-    #[arg(short, long, conflicts_with_all = ["list", "look", "cat"])]
-    pub interactive: bool,
-
-    /// With -i: write the last directory here on quit, for cd-on-exit.
-    #[arg(long, value_name = "FILE", requires = "interactive")]
-    pub cwd_file: Option<PathBuf>,
-
-    /// Print files highlighted, like bat (default when every path is a file).
-    #[arg(short, long, conflicts_with_all = ["list", "look"])]
+    /// Print files highlighted, like bat (the default when every path is a file).
+    #[arg(short, long, conflicts_with = "list")]
     pub cat: bool,
 
     /// When to page printed files.
@@ -46,10 +117,6 @@ pub struct Cli {
     /// Group entries by kind, like Finder's "Use Groups".
     #[arg(short = 'G', long)]
     pub group: bool,
-
-    /// Colour scheme; `auto` asks the terminal for its background.
-    #[arg(long, value_enum, default_value_t = ThemeArg::Auto)]
-    pub theme: ThemeArg,
 
     /// Thumbnail size.
     #[arg(short, long, value_enum, default_value_t = Size::Medium)]
@@ -71,95 +138,131 @@ pub struct Cli {
     #[arg(short, long)]
     pub reverse: bool,
 
-    /// How pixels reach the terminal.
-    #[arg(long, value_enum, default_value_t = Transfer::Auto)]
-    pub transfer: Transfer,
-
-    /// Whether to draw images.
-    #[arg(long, value_enum, default_value_t = When::Auto)]
-    pub graphics: When,
-
-    /// Skip the thumbnail cache.
-    #[arg(long)]
-    pub no_cache: bool,
-
     /// Plain text listing, no graphics.
     #[arg(long)]
     pub plain: bool,
 
-    /// Tree view with git state and sizes, skipping what git ignores (-a: everything).
-    #[arg(short = 'T', long, conflicts_with_all = ["interactive", "look", "list", "json"])]
-    pub tree: bool,
-
-    /// With --tree: how many levels deep.
-    #[arg(short = 'L', long, value_name = "N", requires = "tree")]
-    pub depth: Option<usize>,
-
-    /// Disk usage of everything in a folder, largest first, like du and dust.
-    #[arg(long, conflicts_with_all = ["interactive", "look", "list", "json", "tree"])]
-    pub du: bool,
-
-    /// Lines of code per language, like tokei, skipping what git ignores.
-    #[arg(long, conflicts_with_all = ["interactive", "look", "list", "json", "tree", "du"])]
-    pub stats: bool,
-
-    /// Hex dump, like hexyl.
-    #[arg(long, conflicts_with_all = ["interactive", "look", "list", "json", "tree", "du", "stats"])]
-    pub hex: bool,
-
     /// One JSON object per entry (NDJSON), for scripts and agents.
-    #[arg(long, conflicts_with_all = ["interactive", "look", "cat", "list", "group"])]
+    #[arg(long, conflicts_with_all = ["cat", "list", "group"])]
     pub json: bool,
+}
 
-    /// Describe every flag, exit code and JSON field as JSON, then exit.
-    #[arg(long)]
-    pub help_json: bool,
+/// How things are drawn, for every command.
+#[derive(Debug, Args)]
+pub struct Display {
+    /// Colour scheme; `auto` asks the terminal for its background.
+    #[arg(long, global = true, value_enum, default_value_t = ThemeArg::Auto)]
+    pub theme: ThemeArg,
 
-    /// Print the shell hook that replaces direnv: eval "$(lx --hook zsh)".
-    #[arg(long, value_enum, value_name = "SHELL")]
-    pub hook: Option<Shell>,
+    /// Whether to draw images.
+    #[arg(long, global = true, value_enum, default_value_t = When::Auto)]
+    pub graphics: When,
 
+    /// How pixels reach the terminal.
+    #[arg(long, global = true, value_enum, default_value_t = Transfer::Auto)]
+    pub transfer: Transfer,
+
+    /// Skip the thumbnail cache.
+    #[arg(long, global = true)]
+    pub no_cache: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct Jump {
+    #[command(subcommand)]
+    pub command: Option<JumpCommand>,
+
+    /// Words that appear in order in the path; the last one in the folder's name.
+    #[arg(allow_hyphen_values = false)]
+    pub keywords: Vec<String>,
+
+    /// Pick from the matches interactively.
+    #[arg(short, long)]
+    pub interactive: bool,
+
+    /// Print every match with its score, best first.
+    #[arg(short, long, conflicts_with = "interactive")]
+    pub list: bool,
+
+    /// Every match as one JSON object per line, best first.
+    #[arg(long, conflicts_with_all = ["interactive", "list"])]
+    pub json: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum JumpCommand {
+    /// Count a visit to each folder (the shell hook does this on every cd).
+    Add {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+    },
+    /// Forget folders.
+    Forget {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Env {
+    /// Print only the env hook: eval "$(eyo env hook zsh)". `eyo init` includes it.
+    Hook { shell: Shell },
     /// Approve the .envrc for PATH (with only a flake.nix, write `use flake` first).
-    #[arg(long)]
-    pub allow: bool,
-
+    Allow {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
     /// Revoke approval of the .envrc for PATH.
-    #[arg(long)]
-    pub deny: bool,
-
+    Deny {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
     /// Rebuild cached Nix shells for PATH and reload its .envrc.
+    Reload {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// The statements that bring the shell to the right environment.
+    #[command(hide = true)]
+    Diff {
+        shell: Shell,
+        /// Also count a visit to $PWD.
+        #[arg(long)]
+        visit: bool,
+    },
+    #[command(hide = true)]
+    Dump,
+    #[command(hide = true)]
+    UseFlake { reference: String },
+    #[command(hide = true)]
+    UseNix { file: PathBuf },
+}
+
+#[derive(Debug, Args)]
+pub struct Init {
+    pub shell: Shell,
+
+    /// Name of the jump command; `<NAME>i` picks interactively. `none` to skip.
+    #[arg(long, value_name = "NAME", default_value = "z")]
+    pub cmd: String,
+
+    /// Name of the command that opens the file manager and cds to where you quit. `none` to skip.
+    #[arg(long, value_name = "NAME", default_value = "l")]
+    pub open: String,
+
+    /// Leave out .envrc loading.
     #[arg(long)]
-    pub reload: bool,
-
-    /// Print shell completions.
-    #[arg(long, value_enum, value_name = "SHELL")]
-    pub completions: Option<clap_complete::Shell>,
-
-    #[arg(long, hide = true, value_enum, value_name = "SHELL")]
-    pub env_diff: Option<Shell>,
-
-    #[arg(long, hide = true)]
-    pub env_dump: bool,
-
-    #[arg(long, hide = true, value_name = "REF")]
-    pub use_flake: Option<String>,
-
-    #[arg(long, hide = true, value_name = "FILE")]
-    pub use_nix: Option<PathBuf>,
+    pub no_env: bool,
 }
 
 impl Cli {
     pub fn wants_cat(&self) -> bool {
-        self.cat
-            || (!self.list
-                && !self.look
-                && !self.group
-                && !self.interactive
-                && !self.json
-                && !self.hex)
-                && self.paths.iter().all(|p| p.is_file())
+        let ls = &self.ls;
+        ls.cat || (!ls.list && !ls.group && !ls.json && ls.paths.iter().all(|p| p.is_file()))
     }
+}
 
+impl Ls {
     pub fn order(&self) -> Order {
         let key = match (self.by_time, self.by_size) {
             (true, _) => SortKey::Time,
@@ -170,32 +273,54 @@ impl Cli {
     }
 }
 
-/// Everything an agent needs to drive lx, from `--help-json`.
+/// Everything an agent needs to drive eyo, from `eyo schema`.
 pub fn schema() -> Value {
     let cmd = Cli::command();
-    let flags: Vec<Value> = cmd
-        .get_arguments()
-        .filter(|a| !a.is_hide_set())
-        .map(|a| {
-            json!({
-                "name": a.get_id().as_str(),
-                "long": a.get_long().map(|l| format!("--{l}")),
-                "short": a.get_short().map(|s| format!("-{s}")),
-                "help": a.get_help().map(ToString::to_string),
-                "takes_value": a.get_action().takes_values(),
-                "values": a.get_possible_values().iter().map(|v| v.get_name()).collect::<Vec<_>>(),
-                "default": a.get_default_values().iter().map(|v| v.to_string_lossy()).collect::<Vec<_>>(),
+    let flags = |c: &clap::Command| -> Vec<Value> {
+        c.get_arguments()
+            .filter(|a| !a.is_hide_set() && a.get_id() != "help" && a.get_id() != "version")
+            .map(|a| {
+                json!({
+                    "name": a.get_id().as_str(),
+                    "long": a.get_long().map(|l| format!("--{l}")),
+                    "short": a.get_short().map(|s| format!("-{s}")),
+                    "positional": a.is_positional(),
+                    "help": a.get_help().map(ToString::to_string),
+                    "takes_value": a.get_action().takes_values(),
+                    "values": a.get_possible_values().iter().map(|v| v.get_name()).collect::<Vec<_>>(),
+                    "default": a.get_default_values().iter().map(|v| v.to_string_lossy()).collect::<Vec<_>>(),
+                })
             })
-        })
-        .collect();
+            .collect()
+    };
+    fn walk(
+        c: &clap::Command,
+        prefix: &str,
+        flags: &dyn Fn(&clap::Command) -> Vec<Value>,
+    ) -> Vec<Value> {
+        c.get_subcommands()
+            .filter(|s| !s.is_hide_set())
+            .flat_map(|s| {
+                let name = format!("{prefix}{}", s.get_name());
+                let me = json!({
+                    "command": name,
+                    "about": s.get_about().map(ToString::to_string),
+                    "flags": flags(s),
+                });
+                std::iter::once(me).chain(walk(s, &format!("{name} "), flags))
+            })
+            .collect()
+    }
     json!({
         "name": cmd.get_name(),
         "version": cmd.get_version(),
         "about": cmd.get_about().map(ToString::to_string),
-        "flags": flags,
+        "usage": "eyo [FLAGS] [PATHS] lists folders and prints files; eyo <COMMAND> runs a tool",
+        "flags": flags(&cmd),
+        "commands": walk(&cmd, "", &flags),
         "exit_codes": {
             "0": "success",
-            "1": "some paths could not be read (each one is reported on stderr)",
+            "1": "some paths could not be read (each one is reported on stderr), or nothing matched",
             "2": "usage error or failure",
         },
         "json_fields": {
@@ -215,11 +340,19 @@ pub fn schema() -> Value {
             "git": "clean | modified | added | deleted | renamed | untracked | ignored | conflicted (inside a repository)",
             "tags": "freedesktop tags (user.xdg.tags)",
         },
+        "jump_json_fields": {
+            "path": "absolute folder path",
+            "score": "rank weighted by how recently it was visited",
+            "rank": "visits, aged",
+            "visited": "RFC 3339, UTC",
+        },
         "environment": {
-            "LX_GRAPHICS": "auto | always | never: default for --graphics",
+            "EYO_GRAPHICS": "auto | always | never: default for --graphics",
             "TERM=dumb, CI": "skip the terminal probe; text only",
-            "OSC7577_TOKEN": "set by the terminal: lx -i registers how to resume after a restart",
-            "LX_ENV": "set by the shell hook (lx --hook): what .envrc is loaded",
+            "OSC7577_TOKEN": "set by the terminal: eyo open registers how to resume after a restart",
+            "EYO_ENV": "set by the shell hook: what .envrc is loaded",
+            "EYO_JUMP_EXCLUDE": "colon-separated folders never counted by jump; `dir/*` excludes a subtree (default: $HOME)",
+            "EYO_DATA_DIR": "where the jump database and .envrc approvals live (default: $XDG_DATA_HOME/eyo)",
         },
     })
 }
@@ -280,11 +413,29 @@ pub enum Paging {
 
 #[cfg(test)]
 mod tests {
-    use clap::CommandFactory;
+    use clap::{CommandFactory, Parser};
+
+    use super::{Cli, Command};
 
     /// Catches clashing flags, which clap only checks in debug builds.
     #[test]
     fn cli_is_consistent() {
-        super::Cli::command().debug_assert();
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn subcommands_and_paths() {
+        let parse =
+            |a: &[&str]| Cli::try_parse_from(std::iter::once("eyo").chain(a.iter().copied()));
+        assert!(matches!(parse(&["tree", "-L", "2"]).unwrap().command, Some(Command::Tree { .. })));
+        assert!(parse(&["-l", "src"]).unwrap().command.is_none());
+        assert!(matches!(parse(&["jump", "foo", "bar"]).unwrap().command, Some(Command::Jump(_))));
+        assert!(matches!(
+            parse(&["du", "--theme", "dark"]).unwrap().command,
+            Some(Command::Du { .. })
+        ));
+        assert!(
+            parse(&["-l", "tree"]).is_err() || parse(&["-l", "tree"]).unwrap().command.is_none()
+        );
     }
 }

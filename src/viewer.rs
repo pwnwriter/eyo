@@ -3,7 +3,8 @@ use std::io::{self, Read, Write};
 use std::time::Duration;
 
 use crossterm::event::{
-    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind,
+    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -18,6 +19,8 @@ use crate::view::summary;
 const PAD_X: u16 = 4;
 const TOP: u16 = 5;
 const CHROME: u16 = 8;
+/// The most of one file the reader holds.
+const MAX_BYTES: u64 = 64 << 20;
 
 /// A full-screen reader for one or more text files.
 pub fn open(entries: &[Entry]) -> io::Result<()> {
@@ -32,14 +35,20 @@ pub fn run(screen: &mut Screen, entries: &[Entry]) -> io::Result<()> {
         let geo = Geometry::detect();
         view.draw(&mut screen.out, &mut doc, geo, (index, entries.len()))?;
         screen.out.flush()?;
+        // Dragging past the top or bottom keeps scrolling while the mouse rests there.
+        if let Some(edge) = view.drag.filter(|&e| e != 0)
+            && !event::poll(Duration::from_millis(35))?
+        {
+            view.scroll = view.scroll.saturating_add_signed(edge);
+            continue;
+        }
         let event = event::read()?;
         let step = match event {
-            Event::Key(key) if key.kind != KeyEventKind::Release => view.key(key, &mut doc, geo),
-            Event::Mouse(m) => match m.kind {
-                MouseEventKind::ScrollDown => Step::Scroll(3),
-                MouseEventKind::ScrollUp => Step::Scroll(-3),
-                _ => Step::Stay,
-            },
+            Event::Key(key) if key.kind != KeyEventKind::Release => {
+                view.notice = None;
+                view.key(key, &mut doc, geo)
+            }
+            Event::Mouse(m) => view.mouse(m, &doc, geo),
             Event::Resize(..) => {
                 while event::poll(Duration::from_millis(40))?
                     && matches!(event::read()?, Event::Resize(..))
@@ -53,6 +62,11 @@ pub fn run(screen: &mut Screen, entries: &[Entry]) -> io::Result<()> {
             Step::Quit => return Ok(()),
             Step::Stay => {}
             Step::Scroll(by) => view.scroll = view.scroll.saturating_add_signed(by),
+            Step::Copy(text) => {
+                screen.out.write_all(crate::tui::clipboard(&text).as_bytes())?;
+                let n = text.lines().count().max(1);
+                view.notice = Some(format!("copied {}", fmt::count(n, "line")));
+            }
             Step::File(by) => {
                 index = (index as isize + by).rem_euclid(entries.len() as isize) as usize;
                 doc = Doc::load(&entries[index])?;
@@ -73,6 +87,8 @@ enum Step {
     Scroll(isize),
     File(isize),
     Edit,
+    /// Put this on the clipboard.
+    Copy(String),
 }
 
 /// A file and its lazily highlighted, wrapped rows.
@@ -95,9 +111,13 @@ struct Rows {
 
 impl Doc {
     fn load(entry: &Entry) -> io::Result<Self> {
+        // A multi-gigabyte log should open, not exhaust memory: read the head.
         let mut bytes = Vec::new();
-        File::open(&entry.path)?.read_to_end(&mut bytes)?;
-        let text = String::from_utf8_lossy(&bytes).into_owned();
+        File::open(&entry.path)?.take(MAX_BYTES).read_to_end(&mut bytes)?;
+        let text = match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+        };
         let marks = git::marks(&entry.path, text.lines().count());
         Ok(Self { entry: entry.clone(), text, marks, rows: Rows::default() })
     }
@@ -142,9 +162,90 @@ struct View {
     query: String,
     matches: Vec<usize>,
     current: usize,
+    /// Selected source lines: where it started, where it ends now.
+    sel: Option<(usize, usize)>,
+    /// While dragging: -1 or 1 when past the top or bottom edge, else 0.
+    drag: Option<isize>,
+    dragged: bool,
+    notice: Option<String>,
 }
 
 impl View {
+    /// Click selects a line, shift-click extends, a drag selects lines and
+    /// copies them on release: the source text, without numbers or marks.
+    fn mouse(&mut self, m: MouseEvent, doc: &Doc, geo: Geometry) -> Step {
+        let height = content_height(geo);
+        let r = m.row as isize + 1 - TOP as isize;
+        let edge = if r < 0 { -1 } else { isize::from(r >= height as isize) };
+        let line = self.line_at(doc, r.clamp(0, height as isize - 1) as usize);
+        match m.kind {
+            MouseEventKind::ScrollDown => Step::Scroll(3),
+            MouseEventKind::ScrollUp => Step::Scroll(-3),
+            MouseEventKind::Down(MouseButton::Left) if edge == 0 => {
+                self.notice = None;
+                match (line, self.sel) {
+                    (Some(l), Some((a, _))) if m.modifiers.contains(KeyModifiers::SHIFT) => {
+                        self.sel = Some((a, l));
+                        return self.copy(doc);
+                    }
+                    (Some(l), _) => {
+                        self.sel = Some((l, l));
+                        self.drag = Some(0);
+                        self.dragged = false;
+                    }
+                    (None, _) => self.sel = None,
+                }
+                Step::Stay
+            }
+            MouseEventKind::Drag(MouseButton::Left) if self.drag.is_some() => {
+                self.drag = Some(edge);
+                if let (Some(l), Some((a, head))) = (line, &mut self.sel) {
+                    *head = l;
+                    self.dragged |= l != *a;
+                }
+                Step::Stay
+            }
+            MouseEventKind::Up(MouseButton::Left) if self.drag.take().is_some() => {
+                if self.dragged {
+                    self.copy(doc)
+                } else {
+                    Step::Stay
+                }
+            }
+            _ => Step::Stay,
+        }
+    }
+
+    fn copy(&self, doc: &Doc) -> Step {
+        let Some((a, b)) = self.sel else { return Step::Stay };
+        let (lo, hi) = (a.min(b), a.max(b));
+        Step::Copy(doc.text.lines().skip(lo).take(hi - lo + 1).collect::<Vec<_>>().join("\n"))
+    }
+
+    /// The source line shown on content row `r`, counting wrapped rows.
+    fn line_at(&self, doc: &Doc, r: usize) -> Option<usize> {
+        let rows = &doc.rows.rows;
+        let idx = (self.scroll + r).min(rows.len().checked_sub(1)?);
+        rows[..=idx].iter().rev().find_map(|(l, _)| *l)
+    }
+
+    /// Grow the selection by a line with J and K (shift-arrows too).
+    fn extend(&mut self, doc: &Doc, geo: Geometry, by: isize) -> Step {
+        let last = doc.line_count().saturating_sub(1);
+        let (a, head) = self.sel.unwrap_or_else(|| {
+            let top = self.top_line(doc);
+            (top, top)
+        });
+        let head = head.saturating_add_signed(by).min(last);
+        self.sel = Some((a, head));
+        if head < self.top_line(doc) {
+            Step::Scroll(-1)
+        } else if self.line_at(doc, content_height(geo) - 1).is_some_and(|l| head > l) {
+            Step::Scroll(1)
+        } else {
+            Step::Stay
+        }
+    }
     fn key(&mut self, key: KeyEvent, doc: &mut Doc, geo: Geometry) -> Step {
         let page = isize::try_from(geo.rows.saturating_sub(CHROME)).unwrap_or(1).max(1);
         if let Some(text) = &mut self.search {
@@ -162,7 +263,20 @@ impl View {
             return Step::Stay;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         match key.code {
+            KeyCode::Esc if self.sel.is_some() => {
+                self.sel = None;
+                Step::Stay
+            }
+            KeyCode::Char('y') | KeyCode::Char('c') if !ctrl && self.sel.is_some() => {
+                self.copy(doc)
+            }
+            KeyCode::Char('Y') => Step::Copy(doc.text.clone()),
+            KeyCode::Char('J') => self.extend(doc, geo, 1),
+            KeyCode::Char('K') => self.extend(doc, geo, -1),
+            KeyCode::Down if shift => self.extend(doc, geo, 1),
+            KeyCode::Up if shift => self.extend(doc, geo, -1),
             KeyCode::Char('q') | KeyCode::Esc => Step::Quit,
             KeyCode::Char('c') if ctrl => Step::Quit,
             KeyCode::Char('d') if ctrl => Step::Scroll(page / 2),
@@ -261,12 +375,15 @@ impl View {
 
         write!(out, "\x1b[?2026h\x1b[H\x1b[2J")?;
         crate::term::kitty::clear(out)?;
-        let meta = format!(
+        let mut meta = format!(
             "{} · {} · {}",
             doc.entry.kind_name(),
             summary(&doc.entry, false),
             fmt::count(lines, "line")
         );
+        if doc.entry.len() > MAX_BYTES {
+            meta += &format!(" · showing the first {}", fmt::size(MAX_BYTES));
+        }
         write!(out, "\x1b[2;{left}H{bold}{}{reset}   {subtle}{meta}{reset}", doc.entry.name)?;
         if files > 1 {
             let tag = format!("{} of {files}", index + 1);
@@ -278,10 +395,39 @@ impl View {
         }
         write!(out, "\x1b[3;{left}H{muted}{rule}{reset}")?;
 
+        // Past an edge mid-drag, the selection follows the scroll.
+        if let (Some(edge @ (-1 | 1)), Some((_, head))) = (self.drag, self.sel)
+            && let Some(l) = self.line_at(doc, if edge < 0 { 0 } else { height - 1 })
+        {
+            self.sel = Some((self.sel.map_or(l, |s| s.0), l));
+            self.dragged |= l != head || self.dragged;
+        }
+        let selected = self.sel.map(|(a, b)| a.min(b)..=a.max(b));
+        let bg = ansi::selection();
+        let full = number_w + 5 + width;
+
         let matching: std::collections::HashSet<usize> = self.matches.iter().copied().collect();
+        let mut current = self.line_at(doc, 0);
         for (r, (line, text)) in doc.rows.rows.iter().skip(self.scroll).take(height).enumerate() {
             let row = TOP + r as u16;
             write!(out, "\x1b[{row};{left}H")?;
+            current = line.or(current);
+            if let (Some(range), Some(l)) = (&selected, current)
+                && range.contains(&l)
+            {
+                let number = line.map_or_else(String::new, |i| (i + 1).to_string());
+                // Tokens open with a full reset (`\x1b[0;…m`); put the tint back after each.
+                let body = text
+                    .replace(reset, &format!("{reset}{bg}"))
+                    .replace("\x1b[0;", &format!("{reset}{bg}\x1b["));
+                let pad = full.saturating_sub(number_w + 5 + fmt::visible_width(text));
+                write!(
+                    out,
+                    "{bg}{accent}{number:>number_w$}{reset}{bg} {accent}▌{reset}{bg}   {body}{}{reset}",
+                    " ".repeat(pad)
+                )?;
+                continue;
+            }
             match line {
                 Some(i) => {
                     let number = if matching.contains(i) {
@@ -309,8 +455,14 @@ impl View {
         let footer_row = h.saturating_sub(1);
         if let Some(text) = &self.search {
             write!(out, "\x1b[{footer_row};{left}H{accent}/{reset}{text}█")?;
+        } else if let Some(notice) = &self.notice {
+            write!(out, "\x1b[{footer_row};{left}H{accent}✓ {notice}{reset}")?;
+        } else if let Some(range) = &selected {
+            let n = fmt::count(range.end() - range.start() + 1, "line");
+            let hints = format!("{n} selected · y copy · J K extend · esc clear");
+            write!(out, "\x1b[{footer_row};{left}H{accent}{hints}{reset}")?;
         } else {
-            let hints = "j k scroll · space page · / search · e edit · q close";
+            let hints = "j k scroll · drag to copy · Y copy all · / search · e edit · q close";
             let hints = if files > 1 { format!("{hints} · tab next file") } else { hints.into() };
             write!(out, "\x1b[{footer_row};{left}H{subtle}{hints}{reset}")?;
         }
@@ -335,6 +487,10 @@ impl View {
         )?;
         out.write_all(b"\x1b[?2026l")
     }
+}
+
+fn content_height(geo: Geometry) -> usize {
+    usize::from(geo.rows.saturating_sub(CHROME)).max(1)
 }
 
 fn number_width(doc: &Doc) -> usize {
@@ -384,5 +540,31 @@ mod tests {
         view.key(KeyEvent::from(KeyCode::Char('G')), &mut doc, geo);
         view.draw(&mut Vec::new(), &mut doc, geo, (0, 1)).unwrap();
         assert!(doc.complete());
+    }
+
+    #[test]
+    fn drag_copies_source_lines() {
+        let entry = Entry::new("Cargo.toml".into(), "Cargo.toml".into());
+        let mut doc = Doc::load(&entry).unwrap();
+        let mut view = View::default();
+        let geo = Geometry { cols: 100, rows: 30, cell_w: 10, cell_h: 20 };
+        view.draw(&mut Vec::new(), &mut doc, geo, (0, 1)).unwrap();
+        let at = |kind, row| MouseEvent {
+            kind,
+            column: 20,
+            row: TOP - 1 + row,
+            modifiers: KeyModifiers::NONE,
+        };
+        view.mouse(at(MouseEventKind::Down(MouseButton::Left), 0), &doc, geo);
+        view.mouse(at(MouseEventKind::Drag(MouseButton::Left), 2), &doc, geo);
+        let Step::Copy(text) = view.mouse(at(MouseEventKind::Up(MouseButton::Left), 2), &doc, geo)
+        else {
+            panic!("a drag copies on release");
+        };
+        let want: Vec<&str> = doc.text.lines().take(3).collect();
+        assert_eq!(text, want.join("\n"));
+        let mut out = Vec::new();
+        view.draw(&mut out, &mut doc, geo, (0, 1)).unwrap();
+        assert!(visible(&String::from_utf8(out).unwrap()).contains("3 lines selected"));
     }
 }

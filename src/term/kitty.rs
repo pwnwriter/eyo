@@ -81,5 +81,5 @@ static TEMP_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
 pub fn temp_path(tag: &str) -> PathBuf {
     static SEQ: AtomicU32 = AtomicU32::new(0);
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
-    TEMP_DIR.join(format!("lx-tty-graphics-protocol-{}-{tag}-{n}.png", std::process::id()))
+    TEMP_DIR.join(format!("eyo-tty-graphics-protocol-{}-{tag}-{n}.png", std::process::id()))
 }

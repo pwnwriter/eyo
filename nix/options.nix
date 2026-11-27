@@ -10,13 +10,13 @@ let
 in
 {
   options = {
-    enable = mkEnableOption "lx, ls with previews, a file viewer and a file manager";
+    enable = mkEnableOption "eyo, ls with previews, a file manager, jumping and .envrc loading";
 
     package = mkOption {
       type = types.package;
       default = package;
-      defaultText = lib.literalExpression "lx.packages.\${system}.default";
-      description = "The lx package.";
+      defaultText = lib.literalExpression "eyo.packages.\${system}.default";
+      description = "The eyo package.";
     };
 
     envHook = mkOption {
@@ -28,52 +28,54 @@ in
       '';
     };
 
+    jumpCommand = mkOption {
+      type = types.nullOr types.str;
+      default = "z";
+      example = "j";
+      description = ''
+        Name of the zoxide-style jump command; `<name>i` picks interactively.
+        Visits are counted either way. `null` to skip the commands.
+      '';
+    };
+
     cdFunction = mkOption {
       type = types.nullOr types.str;
       default = "l";
       example = "y";
-      description = "Name of a shell function that runs `lx -i` and changes to its last folder on quit. `null` to skip.";
+      description = "Name of a shell function that runs `eyo open` and changes to its last folder on quit. `null` to skip.";
     };
 
     lsAliases = mkOption {
       type = types.bool;
       default = false;
-      description = "Alias `ls` to `lx` and `ll` to `lx -l`.";
+      description = "Alias `ls` to `eyo` and `ll` to `eyo -l`.";
     };
   };
 
-  # The interactive shell init for one shell.
+  # The interactive shell init for one shell: `eyo init` with the options.
   init =
     cfg: shell:
     let
-      fish = shell == "fish";
-      hook = if fish then "lx --hook fish | source" else ''eval "$(lx --hook ${shell})"'';
-      cd =
-        if fish then
-          ''
-            function ${cfg.cdFunction}
-                set -l f (mktemp)
-                command lx -i --cwd-file=$f $argv
-                test -s $f; and cd (cat $f)
-                rm -f $f
-            end''
-        else
-          ''
-            ${cfg.cdFunction}() {
-              local f; f="$(mktemp)"
-              command lx -i --cwd-file="$f" "$@"
-              [ -s "$f" ] && cd -- "$(cat "$f")"
-              rm -f "$f"
-            }'';
+      flags = lib.escapeShellArgs (
+        [
+          "--cmd"
+          (if cfg.jumpCommand == null then "none" else cfg.jumpCommand)
+          "--open"
+          (if cfg.cdFunction == null then "none" else cfg.cdFunction)
+        ]
+        ++ lib.optional (!cfg.envHook) "--no-env"
+      );
+      eyo = lib.getExe cfg.package;
     in
-    lib.concatStringsSep "\n" (
-      lib.optional cfg.envHook hook ++ lib.optional (cfg.cdFunction != null) cd
-    );
+    if shell == "fish" then
+      "${eyo} init fish ${flags} | source"
+    else
+      ''eval "$(${eyo} init ${shell} ${flags})"'';
 
   aliases =
     cfg:
     lib.optionalAttrs cfg.lsAliases {
-      ls = "lx";
-      ll = "lx -l";
+      ls = "eyo";
+      ll = "eyo -l";
     };
 }

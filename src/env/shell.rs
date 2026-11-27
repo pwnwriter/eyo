@@ -8,22 +8,22 @@ pub enum Shell {
 }
 
 impl Shell {
-    /// Runs `lx --env-diff` before every prompt and after every `cd`.
+    /// Runs `eyo env diff` before every prompt and after every `cd`.
     pub fn hook(self) -> &'static str {
         match self {
             Self::Zsh => {
-                r#"_lx_env() { trap -- '' SIGINT; eval "$(command lx --env-diff zsh)"; trap - SIGINT; }
+                r#"_eyo_env() { trap -- '' SIGINT; eval "$(command eyo env diff zsh)"; trap - SIGINT; }
 typeset -ag precmd_functions chpwd_functions
-(( ${precmd_functions[(I)_lx_env]} )) || precmd_functions=(_lx_env $precmd_functions)
-(( ${chpwd_functions[(I)_lx_env]} )) || chpwd_functions=(_lx_env $chpwd_functions)"#
+(( ${precmd_functions[(I)_eyo_env]} )) || precmd_functions=(_eyo_env $precmd_functions)
+(( ${chpwd_functions[(I)_eyo_env]} )) || chpwd_functions=(_eyo_env $chpwd_functions)"#
             }
             Self::Bash => {
-                r#"_lx_env() { local status=$?; trap -- '' SIGINT; eval "$(command lx --env-diff bash)"; trap - SIGINT; return $status; }
-[[ ";${PROMPT_COMMAND[*]:-};" == *";_lx_env;"* ]] || PROMPT_COMMAND="_lx_env${PROMPT_COMMAND:+;$PROMPT_COMMAND}""#
+                r#"_eyo_env() { local status=$?; trap -- '' SIGINT; eval "$(command eyo env diff bash)"; trap - SIGINT; return $status; }
+[[ ";${PROMPT_COMMAND[*]:-};" == *";_eyo_env;"* ]] || PROMPT_COMMAND="_eyo_env${PROMPT_COMMAND:+;$PROMPT_COMMAND}""#
             }
             Self::Fish => {
-                r#"function __lx_env --on-event fish_prompt --on-variable PWD
-    command lx --env-diff fish | source
+                r#"function __eyo_env --on-event fish_prompt --on-variable PWD
+    command eyo env diff fish | source
 end"#
             }
         }

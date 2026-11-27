@@ -21,7 +21,7 @@ pub fn paths(out: &mut impl Write, paths: &[PathBuf], ctx: &Ctx) -> io::Result<b
     let mut ok = true;
     for path in paths {
         if let Err(e) = path.symlink_metadata() {
-            eprintln!("lx: {}", fs::explain(path, &e));
+            eprintln!("eyo: {}", fs::explain(path, &e));
             ok = false;
             continue;
         }
@@ -110,17 +110,35 @@ pub fn show(out: &mut impl Write, entry: &Entry, ctx: &Ctx) -> io::Result<()> {
 /// The Get Info panel.
 pub fn info(entry: &Entry, all: bool, width: usize) -> Vec<String> {
     let (subtle, bold, reset) = (ansi::subtle(), ansi::BOLD, ansi::RESET);
-    let (dots, _) = fmt::tag_dots(&entry.tags(), reset);
+    let (title, subtitle) = titles(entry, all, width);
     let mut lines = vec![
-        format!("{dots}{bold}{}{}{reset}", fmt::name_style(entry), entry.name),
-        format!("{subtle}{} · {}{reset}", entry.kind_name(), summary(entry, all)),
+        title,
+        subtitle,
         String::new(),
         format!("{bold}{}Information{reset}", ansi::fg(theme::get().fg)),
     ];
-    let mut row = |label: &str, value: String| {
+    for (label, value) in fields(entry) {
         let value = fmt::ellipsize(&value, width.saturating_sub(13).max(8));
         lines.push(format!("{subtle}{label:>11}{reset}  {value}"));
-    };
+    }
+    lines
+}
+
+/// The name (with tag dots) and `kind · size`, styled.
+pub fn titles(entry: &Entry, all: bool, width: usize) -> (String, String) {
+    let (subtle, bold, reset) = (ansi::subtle(), ansi::BOLD, ansi::RESET);
+    let (dots, dots_w) = fmt::tag_dots(&entry.tags(), reset);
+    let name = fmt::ellipsize(&entry.name, width.saturating_sub(dots_w + 2).max(8));
+    (
+        format!("{dots}{bold}{}{name}{reset}", fmt::name_style(entry)),
+        format!("{subtle}{} · {}{reset}", entry.kind_name(), summary(entry, all)),
+    )
+}
+
+/// The Information rows: dates, dimensions or lines, permissions, owner, where.
+pub fn fields(entry: &Entry) -> Vec<(&'static str, String)> {
+    let mut rows = Vec::new();
+    let mut row = |label: &'static str, value: String| rows.push((label, value));
 
     if let Some(meta) = &entry.meta {
         if let Ok(time) = meta.created() {
@@ -160,7 +178,7 @@ pub fn info(entry: &Entry, all: bool, width: usize) -> Vec<String> {
     if let tags @ [_, ..] = entry.tags().as_slice() {
         row("Tags", tags.join(", "));
     }
-    lines
+    rows
 }
 
 fn read_head(entry: &Entry, limit: u64) -> io::Result<String> {
@@ -229,6 +247,7 @@ fn owner(uid: u32, gid: u32) -> String {
     }
     static USERS: LazyLock<HashMap<u32, String>> = LazyLock::new(|| names("/etc/passwd"));
     static GROUPS: LazyLock<HashMap<u32, String>> = LazyLock::new(|| names("/etc/group"));
-    let name = |map: &HashMap<u32, String>, id: u32| map.get(&id).cloned().unwrap_or(id.to_string());
+    let name =
+        |map: &HashMap<u32, String>, id: u32| map.get(&id).cloned().unwrap_or(id.to_string());
     format!("{} · {}", name(&USERS, uid), name(&GROUPS, gid))
 }

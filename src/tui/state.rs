@@ -93,9 +93,8 @@ impl State {
         Ok(())
     }
 
-    /// Browse an archive as a folder (unpacked once into the cache).
-    pub fn enter_archive(&mut self, archive: PathBuf) -> io::Result<()> {
-        let root = fs::archive::unpacked(&archive)?;
+    /// Browse an archive as a folder, once it is unpacked into the cache.
+    pub fn entered(&mut self, archive: PathBuf, root: PathBuf) -> io::Result<()> {
         self.cd(root.clone())?;
         self.archives.push((archive, root));
         Ok(())
@@ -226,7 +225,7 @@ mod tests {
     use super::*;
 
     fn tree() -> PathBuf {
-        let root = std::env::temp_dir().join(format!("lx-state-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("eyo-state-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for dir in ["alpha/inner", "beta"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();

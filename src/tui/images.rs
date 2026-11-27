@@ -56,6 +56,12 @@ impl Images {
             Some(Some(_)) => Some(key),
             Some(None) => None,
             None => {
+                // Keep memory flat in long sessions: drop what is not on screen.
+                if self.ready.len() > 768 {
+                    let shown: Vec<&Key> = self.shown.values().map(|s| &s.key).collect();
+                    let keep: std::collections::HashSet<Key> = shown.into_iter().cloned().collect();
+                    self.ready.retain(|k, p| p.is_none() || keep.contains(k));
+                }
                 self.ready.insert(key.clone(), None);
                 let (tx, entry) = (self.tx.clone(), entry.clone());
                 scope.spawn(move |_| {

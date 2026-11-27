@@ -11,7 +11,7 @@ use super::tabs::Tabs;
 use super::{Hit, Ui, clipboard};
 use crate::fs::{Entry, SortKey};
 use crate::ui::{ansi, fmt};
-use crate::view::{Ctx, look};
+use crate::view::Ctx;
 
 const TILE: u16 = 14;
 const GAP: u16 = 3;
@@ -197,7 +197,7 @@ fn list<'s>(
             " ".into()
         };
         let summary = ui.summary(entry, state.hidden);
-        let name_w = usize::from(left).saturating_sub(6 + summary.width());
+        let name_w = usize::from(left).saturating_sub(8 + summary.width());
         let name = fmt::ellipsize(&entry.name, name_w);
         let gap = usize::from(left).saturating_sub(5 + name.width() + summary.width() + 1);
         write!(
@@ -236,25 +236,94 @@ fn preview<'s>(
     let Some(entry) = state.current() else {
         return write!(out, "\x1b[{y};{x}H{}nothing here{}", ansi::subtle(), ansi::RESET);
     };
-    if preview::is_textual(entry) {
-        for (i, line) in ui.previews.lines(entry, width, height, state.hidden).iter().enumerate() {
-            write!(out, "\x1b[{};{x}H{line}{}", y + i as u16, ansi::RESET)?;
+    let hero = preview::hero_rows(height);
+    let thumb_px = ui.geo.px(width, hero);
+
+    // Build the neighbours too, so the next step of the cursor is instant.
+    for i in [state.cursor + 1, state.cursor.wrapping_sub(1), state.cursor + 2] {
+        if let Some(next) = state.entries().nth(i) {
+            ui.previews.want(scope, next, width, height, state.hidden);
+            if !preview::is_textual(next) {
+                ui.images.want(scope, &ctx.thumbs, next, thumb_px);
+            }
         }
-        return Ok(());
     }
 
-    let info = look::info(entry, ctx.all, width.into());
-    let rows = height.saturating_sub(info.len() as u16 + 1).max(4);
-    if let Some(key) = ui.images.want(scope, &ctx.thumbs, entry, ui.geo.px(width, rows)) {
-        placements.push(Placement { key, row: y, col: x, cols: width, rows });
-    }
-    for (i, line) in info.iter().enumerate() {
-        let row = y + rows + 1 + i as u16;
-        if row < y + height {
-            write!(out, "\x1b[{row};{x}H{line}{}", ansi::RESET)?;
+    let Some(found) = ui.previews.want(scope, entry, width, height, state.hidden) else {
+        // Still building: the name and kind, which are already known.
+        let summary = ui.summary(entry, state.hidden);
+        let lines = [
+            format!("{}{}{}{}", ansi::BOLD, fmt::name_style(entry), entry.name, ansi::RESET),
+            format!("{}{} · {summary}{}", ansi::subtle(), entry.kind_name(), ansi::RESET),
+        ];
+        return centered(out, &lines, x, y + 1, width);
+    };
+
+    // The top: a thumbnail, or a card with the code or the folder's contents.
+    let textual = preview::is_textual(entry);
+    // Two title rows, a gap, "Information" and the rows; just the titles if cramped.
+    let table_rows = found.fields.len() as u16 + 2;
+    let info_rows = if height >= table_rows + 14 { table_rows + 2 } else { 2 };
+    let top = if textual {
+        let room = height.saturating_sub(info_rows + 1).max(3);
+        let lines = found.body.len().min(usize::from(room - 2)) as u16;
+        card(out, &found.body[..usize::from(lines)], x, y, width)?;
+        lines + 2
+    } else {
+        if let Some(key) = ui.images.want(scope, &ctx.thumbs, entry, thumb_px) {
+            placements.push(Placement { key, row: y, col: x, cols: width, rows: hero });
         }
+        hero
+    };
+
+    // Below: the name and kind centred under it, then Information.
+    let mut row = y + top + 1;
+    centered(out, &found.titles, x, row, width)?;
+    if info_rows <= 2 {
+        return Ok(());
+    }
+    row += 3;
+    let (bold, subtle, reset) = (ansi::BOLD, ansi::subtle(), ansi::RESET);
+    write!(out, "\x1b[{row};{x}H{bold}Information{reset}")?;
+    // Finder's layout: the label on the left, the value flush right.
+    for (label, value) in &found.fields {
+        row += 1;
+        if row >= y + height {
+            break;
+        }
+        let room = usize::from(width).saturating_sub(label.len() + 2);
+        let value = fmt::ellipsize(value, room);
+        let col = x + width.saturating_sub(value.width() as u16);
+        write!(out, "\x1b[{row};{x}H{subtle}{label}{reset}\x1b[{row};{col}H{value}")?;
     }
     Ok(())
+}
+
+/// Lines centred in a column `width` wide.
+fn centered(out: &mut impl Write, lines: &[String], x: u16, y: u16, width: u16) -> io::Result<()> {
+    for (i, line) in lines.iter().enumerate() {
+        let w = fmt::visible_width(line) as u16;
+        let col = x + width.saturating_sub(w) / 2;
+        write!(out, "\x1b[{};{col}H{line}{}", y + i as u16, ansi::RESET)?;
+    }
+    Ok(())
+}
+
+/// A rounded card around `lines`, like a document page in Finder's preview.
+fn card(out: &mut impl Write, lines: &[String], x: u16, y: u16, width: u16) -> io::Result<()> {
+    let (muted, reset) = (ansi::fg(crate::ui::theme::get().muted), ansi::RESET);
+    let rule = "─".repeat(usize::from(width.saturating_sub(2)));
+    let right = x + width.saturating_sub(1);
+    write!(out, "\x1b[{y};{x}H{muted}╭{rule}╮{reset}")?;
+    for (i, line) in lines.iter().enumerate() {
+        let row = y + 1 + i as u16;
+        write!(
+            out,
+            "\x1b[{row};{x}H{muted}│{reset} {line}{reset}\x1b[{row};{right}H{muted}│{reset}"
+        )?;
+    }
+    let bottom = y + 1 + lines.len() as u16;
+    write!(out, "\x1b[{bottom};{x}H{muted}╰{rule}╯{reset}")
 }
 
 fn grid<'s>(
@@ -362,9 +431,9 @@ fn status(out: &mut impl Write, state: &State, w: u16, h: u16) -> io::Result<()>
     if !state.marked.is_empty() {
         right.push(format!("{} selected", state.marked.len()));
     }
-    if let Some((clip, items)) = clipboard::load() {
+    if let Some((clip, items)) = clipboard::peek() {
         let verb = if clip == Clip::Cut { "cut" } else { "copied" };
-        right.push(format!("{} {verb}", fmt::count(items.len(), "item")));
+        right.push(format!("{} {verb}", fmt::count(items, "item")));
     }
     if state.hidden {
         right.push("hidden shown".into());
