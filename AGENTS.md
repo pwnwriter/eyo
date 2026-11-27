@@ -15,6 +15,7 @@ nix build                        # the flake must keep building (git add new fil
 - `build.rs`: links release builds without PIE, so startup has nothing to relocate.
 - `cli.rs`: the default `ls` flags and the subcommands (clap derive), and `schema()` behind `eyo schema`. Keep `schema()` in sync when adding commands, JSON fields or environment variables.
 - `init.rs`: `eyo init <shell>`: one hook (env loading plus jump visits) and the `z`, `zi` and cd-on-exit functions.
+- `ports/`: `eyo ports`: sockets and processes from `/proc` (or `lsof` and `ps`) in `sys.rs`, merging and the list, JSON and kill output in `mod.rs`, the live btop-style view in `screen.rs`.
 - `jump/`: frecent folders like zoxide: an append-only log (`mod.rs`), the inline picker (`pick.rs`), importing zoxide and z (`import.rs`).
 - `fs/`: entries, kinds, sorting, the thumbnail cache, git (`marks` for line bars, `status` for JSON), archives, `explain` for error messages.
 - `term/`: geometry, the one-round-trip probe, kitty graphics, the alternate screen, `Plain` (strips escapes for pipes), OSC 7577 `Resume`, and `input`: the file manager's own key, mouse, paste and OSC 72 parser (crossterm would turn OSC 72 into key presses).

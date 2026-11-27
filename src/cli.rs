@@ -73,6 +73,9 @@ pub enum Command {
         paths: Vec<PathBuf>,
     },
 
+    /// What is listening on each port, live like btop: inspect, stop or kill it.
+    Ports(Ports),
+
     /// Jump to a folder you use often, like zoxide: the best match for the keywords.
     #[command(args_conflicts_with_subcommands = true)]
     Jump(Jump),
@@ -165,6 +168,28 @@ pub struct Display {
     /// Skip the thumbnail cache.
     #[arg(long, global = true)]
     pub no_cache: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct Ports {
+    /// Only these ports.
+    pub ports: Vec<u16>,
+
+    /// Print a table and exit (the default when output is piped).
+    #[arg(short, long)]
+    pub list: bool,
+
+    /// One JSON object per port (NDJSON).
+    #[arg(long, conflicts_with = "list")]
+    pub json: bool,
+
+    /// Stop (SIGTERM) whatever listens on the given ports.
+    #[arg(short, long, requires = "ports", conflicts_with_all = ["list", "json"])]
+    pub kill: bool,
+
+    /// With --kill: SIGKILL, for a program that ignores being asked.
+    #[arg(short, long, requires = "kill")]
+    pub force: bool,
 }
 
 #[derive(Debug, Args)]
@@ -339,6 +364,23 @@ pub fn schema() -> Value {
             "height": "pixels (raster images)",
             "git": "clean | modified | added | deleted | renamed | untracked | ignored | conflicted (inside a repository)",
             "tags": "freedesktop tags (user.xdg.tags)",
+        },
+        "ports_json_fields": {
+            "port": "port number",
+            "proto": "tcp | udp",
+            "addresses": "local addresses it is bound to (0.0.0.0 and :: mean every interface)",
+            "public": "reachable from other machines, not only this one",
+            "pid": "owning process; null when it belongs to another user",
+            "program": "program name",
+            "command": "full command line, as an array",
+            "user": "owner",
+            "cwd": "the program's working folder",
+            "branch": "git branch checked out in that folder",
+            "memory": "resident memory, bytes",
+            "threads": "thread count",
+            "clients": "connections accepted on this port",
+            "uptime": "seconds since the program started",
+            "url": "http://host:port for tcp ports",
         },
         "jump_json_fields": {
             "path": "absolute folder path",

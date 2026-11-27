@@ -50,6 +50,7 @@ shows them.
 | `eyo look FILE…`   | Quick Look          | A big preview with a Get Info panel                                             |
 | `eyo open`         | yazi, ranger        | A file manager with Finder-style previews, drag and drop (even over SSH), tabs  |
 | `eyo jump`         | zoxide, z           | Jump to the folders you use most; imports zoxide's database on first use        |
+| `eyo ports`        | btop, `lsof -i`     | What listens on each port: program, folder, CPU and memory; inspect, stop, kill |
 | `eyo tree`         | `tree`, `eza -T`    | A tree with git state and sizes that skips what git ignores                     |
 | `eyo du`           | `du`, dust, ncdu    | What takes the space, largest first, with bars, sized on every core             |
 | `eyo stats`        | tokei, cloc         | Files, lines, blank lines and size per language                                 |
@@ -244,6 +245,31 @@ Faster than zoxide, measured over 300+ runs each:
 - **Visits never rewrite the database.** It's an append-only log: a visit is a single write, so concurrent shells never
   lose each other's history. It's compacted once it grows.
 - `EYO_JUMP_EXCLUDE=~/tmp/*:/mnt/*` keeps folders out (`$HOME` is left out by default).
+
+## 🔌 Ports: `eyo ports`
+
+What's listening on every port, live, laid out like btop: the program behind each port, the folder it runs in with
+its git branch, CPU over time, memory, connected clients, and buttons to stop it.
+
+```sh
+eyo ports              # the live view
+eyo ports 3000         # just :3000
+eyo ports 3000 --kill  # stop whatever holds :3000 (--force for SIGKILL)
+eyo ports --list       # a table, also what you get in a pipe
+eyo ports --json | jq -r 'select(.public) | "\(.port) \(.program)"'
+```
+
+- **Who and where.** Each port shows its program, PID, user, uptime and folder (`node · ~/work/site (main)`), not just
+  a number. Ports open to the network are orange; ones only this machine can reach are green.
+- **Inspect** (`Enter`, or tap a row twice): the full command, every connection, open files, and the environment, with
+  its values hidden until you press `v`.
+- **Act on it:** `x` stops (SIGTERM, after asking), `X` kills (SIGKILL), `p` pauses or resumes, `o` opens it in the
+  browser, `c` copies its URL, `f` browses its folder in `eyo open`.
+- **Find and sort:** `/` filters by port, program, command, folder or user; `s` or a column header sorts; `Tab` shows
+  TCP, UDP or both; `space` freezes updates; `+` and `-` change how often it refreshes.
+- **On a phone** the columns shrink to what matters and the actions become a dock of thumb-sized buttons.
+- Ports owned by other users appear without a program; `sudo eyo ports` shows and manages them. Linux reads `/proc`
+  directly; macOS uses `lsof` and `ps`.
 
 ## 🧰 Small tools
 

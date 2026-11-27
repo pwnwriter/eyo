@@ -2,7 +2,7 @@ use std::io::{self, BufWriter, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::cli::{Cli, Command, Display, Env, Jump, JumpCommand, ThemeArg, Transfer, When};
+use crate::cli::{Cli, Command, Display, Env, Jump, JumpCommand, Ports, ThemeArg, Transfer, When};
 use crate::fs::{self, Cache, Group};
 use crate::term::{self, Caps, Geometry, Plain};
 use crate::ui::theme::{self, Mode, ansi};
@@ -28,6 +28,7 @@ fn execute(cli: &Cli) -> io::Result<bool> {
     match command {
         Command::Env(env) => env_command(env).map(|()| true),
         Command::Jump(j) => jump(j, tty),
+        Command::Ports(p) => ports(p, display, tty),
         Command::Init(init) => crate::init::print(init).map(|()| true),
         Command::Schema => {
             writeln!(io::stdout().lock(), "{:#}", crate::cli::schema())?;
@@ -212,6 +213,27 @@ fn jump(j: &Jump, tty: bool) -> io::Result<bool> {
             Ok(false)
         }
     }
+}
+
+fn ports(p: &Ports, display: &Display, tty: bool) -> io::Result<bool> {
+    if p.kill {
+        return crate::ports::kill(&p.ports, p.force);
+    }
+    if p.json {
+        let mut out = BufWriter::new(io::stdout().lock());
+        let ok = crate::ports::json(&mut out, &p.ports)?;
+        out.flush()?;
+        return Ok(ok);
+    }
+    let ctx = context(display, tty, false, false);
+    if p.list || !tty || !io::stdin().is_terminal() {
+        let mut out = writer(tty);
+        let ok = crate::ports::list(&mut out, &p.ports)?;
+        out.flush()?;
+        return Ok(ok);
+    }
+    crate::ports::run(&p.ports, &ctx)?;
+    Ok(true)
 }
 
 /// `eyo open proj` with no `proj` here: the folder `z proj` would go to.

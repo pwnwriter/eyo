@@ -4,6 +4,7 @@ mod env;
 mod fs;
 mod init;
 mod jump;
+mod ports;
 mod render;
 mod term;
 mod tui;

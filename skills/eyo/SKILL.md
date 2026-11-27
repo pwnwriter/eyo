@@ -33,6 +33,8 @@ eyo --json src | jq -s 'map(.lines // 0) | add'                   # total lines
 eyo tree -L 2 src  # tree with git marks and sizes, skipping ignored files (-a: everything)
 eyo du .           # disk usage per entry, largest first
 eyo stats .        # files, lines, blank lines and bytes per language
+eyo ports --json   # what listens on each port: program, pid, folder, branch, memory, url
+eyo ports 3000 --kill  # stop whatever holds :3000 (exit 1 if nothing does)
 eyo hex f.bin      # hex dump
 ```
 

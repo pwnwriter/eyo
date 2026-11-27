@@ -3,7 +3,7 @@ mod dnd;
 mod draw;
 mod images;
 mod keys;
-mod ops;
+pub(crate) mod ops;
 mod preview;
 mod state;
 mod tabs;
