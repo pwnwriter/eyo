@@ -8,7 +8,7 @@
 [![Edition 2024](https://img.shields.io/badge/edition-2024-orange)](https://doc.rust-lang.org/edition-guide/rust-2024/)
 [![Nix flake](https://img.shields.io/badge/nix-flake-5277C3?logo=nixos&logoColor=white)](#-nix)
 [![Home Manager](https://img.shields.io/badge/home--manager-module-5277C3?logo=nixos&logoColor=white)](#home-manager)
-[![Binary size](https://img.shields.io/badge/binary-8%20MB-success)](#-fast)
+[![Binary size](https://img.shields.io/badge/binary-9%20MB-success)](#-fast)
 [![Kitty graphics](https://img.shields.io/badge/kitty-graphics%20protocol-blueviolet)](https://sw.kovidgoyal.net/kitty/graphics-protocol/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -251,8 +251,8 @@ nix develop                          # Rust ≥ 1.100, rust-analyzer, clippy, ne
 
 | Package   | Includes                                                                 |    Closure |
 | :-------- | :----------------------------------------------------------------------- | ---------: |
-| `default` | lx, completions, agent skill, PDF and video previewers (poppler, ffmpeg) |     366 MB |
-| `minimal` | lx, completions, agent skill; PDFs and videos get icons, not thumbnails  |      57 MB |
+| `default` | lx, completions, agent skill, PDF and video previewers (poppler, ffmpeg) |     367 MB |
+| `minimal` | lx, completions, agent skill; PDFs and videos get icons, not thumbnails  |      59 MB |
 
 ### Home Manager
 
