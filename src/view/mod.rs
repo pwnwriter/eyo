@@ -1,10 +1,14 @@
 pub mod cat;
+pub mod du;
 pub mod grid;
+pub mod hex;
 pub mod json;
 pub mod list;
 pub mod look;
 mod plain;
+pub mod stats;
 mod thumb;
+pub mod tree;
 
 use std::io::{self, Write};
 use std::path::PathBuf;

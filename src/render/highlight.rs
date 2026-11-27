@@ -31,6 +31,12 @@ fn syntax_for(path: &Path, first_line: &str) -> &'static SyntaxReference {
         .unwrap_or_else(|| set.find_syntax_plain_text())
 }
 
+/// The language a file is written in, from its name: "Rust", "Nix", …
+pub fn language(path: &Path) -> Option<&'static str> {
+    let name = syntax_for(path, "").name.as_str();
+    (name != "Plain Text").then_some(name)
+}
+
 fn syntect_theme() -> &'static Theme {
     THEMES.get(match theme::get().mode {
         Mode::Dark => EmbeddedThemeName::OneHalfDark,

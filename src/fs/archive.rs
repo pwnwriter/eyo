@@ -1,3 +1,5 @@
+//! Zip and tar archives: list them, browse them, extract them tidily.
+
 use std::fs::File;
 use std::io::{self, BufReader, Read};
 use std::os::unix::fs::MetadataExt;
@@ -25,6 +27,13 @@ pub struct Item {
     pub dir: bool,
 }
 
+/// What ended up on disk.
+pub struct Summary {
+    pub path: PathBuf,
+    pub files: usize,
+}
+
+/// Longest first, so `.tar.gz` wins over `.tar`.
 const SUFFIXES: &[(&str, Format)] = &[
     (".tar.gz", Format::Tar(Codec::Gzip)),
     (".tgz", Format::Tar(Codec::Gzip)),
@@ -34,6 +43,7 @@ const SUFFIXES: &[(&str, Format)] = &[
     (".tzst", Format::Tar(Codec::Zstd)),
     (".tar.bz2", Format::Tar(Codec::Bzip2)),
     (".tbz2", Format::Tar(Codec::Bzip2)),
+    (".tbz", Format::Tar(Codec::Bzip2)),
     (".tar", Format::Tar(Codec::Plain)),
     (".zip", Format::Zip),
     (".jar", Format::Zip),
@@ -93,7 +103,31 @@ pub fn list(path: &Path, limit: usize) -> io::Result<Vec<Item>> {
     }
 }
 
-/// Unpack into `dest`; entries escaping it are refused by both readers.
+/// Extract next to the archive (or into `into`) as exactly one new entry:
+/// the archive's own top folder when it has one, else a folder named after
+/// the archive. Nothing existing is ever overwritten.
+pub fn unpack(path: &Path, into: &Path) -> io::Result<Summary> {
+    let staging = into.join(format!(".lx-unpack-{}-{}", std::process::id(), stem(path)));
+    if let Err(e) = extract(path, &staging) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(e);
+    }
+    let mut top: Vec<PathBuf> =
+        std::fs::read_dir(&staging)?.map(|e| e.map(|e| e.path())).collect::<io::Result<_>>()?;
+    let dest = if let [only] = top.as_mut_slice() {
+        let dest = available(&into.join(only.file_name().unwrap_or_default()));
+        std::fs::rename(&*only, &dest)?;
+        std::fs::remove_dir(&staging)?;
+        dest
+    } else {
+        let dest = available(&into.join(stem(path)));
+        std::fs::rename(&staging, &dest)?;
+        dest
+    };
+    Ok(Summary { files: count(&dest), path: dest })
+}
+
+/// Unpack into `dest` exactly as stored; entries escaping it are refused.
 pub fn extract(path: &Path, dest: &Path) -> io::Result<()> {
     std::fs::create_dir_all(dest)?;
     match format(path).ok_or(io::ErrorKind::Unsupported)? {
@@ -134,6 +168,23 @@ fn decoder(path: &Path, codec: Codec) -> io::Result<Box<dyn Read>> {
     })
 }
 
+/// `path`, or `path 2`, `path 3`, … whichever is free.
+fn available(path: &Path) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    std::iter::once(path.to_path_buf())
+        .chain((2..).map(|n| path.with_file_name(format!("{name} {n}"))))
+        .find(|p| p.symlink_metadata().is_err())
+        .expect("an unbounded search finds a free name")
+}
+
+/// Files under `path`.
+fn count(path: &Path) -> usize {
+    match std::fs::read_dir(path) {
+        Ok(entries) => entries.flatten().map(|e| count(&e.path())).sum(),
+        Err(_) => 1,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,34 +195,41 @@ mod tests {
         assert_eq!(stem(Path::new("Photos.ZIP")), "Photos");
         assert!(!is_archive(Path::new("notes.txt")));
     }
-}
 
-#[cfg(test)]
-mod roundtrip {
-    use super::*;
-
-    #[test]
-    fn lists_and_extracts_tar_gz() {
-        let dir = std::env::temp_dir().join(format!("lx-archive-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("site.tar.gz");
-        {
-            let gz =
-                flate2::write::GzEncoder::new(File::create(&path).unwrap(), Default::default());
-            let mut tar = tar::Builder::new(gz);
+    fn tarball(path: &Path, entries: &[&str]) {
+        let gz = flate2::write::GzEncoder::new(File::create(path).unwrap(), Default::default());
+        let mut tar = tar::Builder::new(gz);
+        for name in entries {
             let mut header = tar::Header::new_gnu();
             header.set_size(5);
             header.set_mode(0o644);
             header.set_cksum();
-            tar.append_data(&mut header, "site/index.html", &b"hello"[..]).unwrap();
-            tar.into_inner().unwrap().finish().unwrap();
+            tar.append_data(&mut header, name, &b"hello"[..]).unwrap();
         }
-        let items = list(&path, 100).unwrap();
-        assert_eq!(items[0].path, "site/index.html");
-        assert_eq!(items[0].size, 5);
-        extract(&path, &dir.join("out")).unwrap();
-        assert_eq!(std::fs::read(dir.join("out/site/index.html")).unwrap(), b"hello");
+        tar.into_inner().unwrap().finish().unwrap();
+    }
+
+    #[test]
+    fn unpacks_into_one_tidy_folder() {
+        let dir = std::env::temp_dir().join(format!("lx-archive-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let site = dir.join("site.tar.gz");
+        tarball(&site, &["site/index.html", "site/css/app.css"]);
+        assert_eq!(list(&site, 100).unwrap()[0].path, "site/index.html");
+        let got = unpack(&site, &dir).unwrap();
+        assert_eq!((got.path.clone(), got.files), (dir.join("site"), 2), "no site/site nesting");
+        assert_eq!(unpack(&site, &dir).unwrap().path, dir.join("site 2"), "never overwrites");
+
+        let loose = dir.join("bundle.tar.gz");
+        tarball(&loose, &["a.txt", "b.txt"]);
+        assert_eq!(
+            unpack(&loose, &dir).unwrap().path,
+            dir.join("bundle"),
+            "loose files get a folder"
+        );
+        assert!(!dir.join("a.txt").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

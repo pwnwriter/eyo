@@ -87,6 +87,26 @@ pub struct Cli {
     #[arg(long)]
     pub plain: bool,
 
+    /// Tree view with git state and sizes, skipping what git ignores (-a: everything).
+    #[arg(short = 'T', long, conflicts_with_all = ["interactive", "look", "list", "json"])]
+    pub tree: bool,
+
+    /// With --tree: how many levels deep.
+    #[arg(short = 'L', long, value_name = "N", requires = "tree")]
+    pub depth: Option<usize>,
+
+    /// Disk usage of everything in a folder, largest first, like du and dust.
+    #[arg(long, conflicts_with_all = ["interactive", "look", "list", "json", "tree"])]
+    pub du: bool,
+
+    /// Lines of code per language, like tokei, skipping what git ignores.
+    #[arg(long, conflicts_with_all = ["interactive", "look", "list", "json", "tree", "du"])]
+    pub stats: bool,
+
+    /// Hex dump, like hexyl.
+    #[arg(long, conflicts_with_all = ["interactive", "look", "list", "json", "tree", "du", "stats"])]
+    pub hex: bool,
+
     /// One JSON object per entry (NDJSON), for scripts and agents.
     #[arg(long, conflicts_with_all = ["interactive", "look", "cat", "list", "group"])]
     pub json: bool,
@@ -131,7 +151,12 @@ pub struct Cli {
 impl Cli {
     pub fn wants_cat(&self) -> bool {
         self.cat
-            || (!self.list && !self.look && !self.group && !self.interactive && !self.json)
+            || (!self.list
+                && !self.look
+                && !self.group
+                && !self.interactive
+                && !self.json
+                && !self.hex)
                 && self.paths.iter().all(|p| p.is_file())
     }
 

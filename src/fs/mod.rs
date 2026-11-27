@@ -5,6 +5,7 @@ pub mod git;
 mod kind;
 mod path;
 mod sort;
+pub mod walk;
 
 use std::path::{Path, PathBuf};
 

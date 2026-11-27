@@ -52,12 +52,54 @@ pub fn paths(paths: &[PathBuf], ctx: &Ctx, paging: Paging) -> io::Result<bool> {
         for entry in &entries {
             if is_text(entry) {
                 text(&mut stdout, entry, ctx.geo.cols.into())?;
+            } else if fs::archive::is_archive(&entry.path) {
+                contents(&mut stdout, entry, ctx.geo.cols.into())?;
             } else {
                 look::show(&mut stdout, entry, ctx)?;
             }
         }
     }
     Ok(ok)
+}
+
+/// What an archive holds, as an indented tree, without extracting it.
+fn contents(out: &mut impl Write, entry: &Entry, cols: usize) -> io::Result<()> {
+    const LIMIT: usize = 400;
+    let (bold, subtle, reset) = (ansi::BOLD, ansi::subtle(), ansi::RESET);
+    let items = match fs::archive::list(&entry.path, LIMIT + 1) {
+        Ok(items) => items,
+        Err(e) => {
+            return writeln!(out, "  {bold}{}{reset}  {subtle}can't read: {e}{reset}", entry.name);
+        }
+    };
+    let files = items.iter().filter(|i| !i.dir).count();
+    let total: u64 = items.iter().map(|i| i.size).sum();
+    writeln!(
+        out,
+        "  {bold}{}{reset}  {subtle}{} · {} unpacked · lx -x to extract{reset}",
+        entry.name,
+        fmt::count(files, "file"),
+        fmt::size(total)
+    )?;
+    for item in items.iter().take(LIMIT) {
+        let path = item.path.trim_end_matches('/');
+        let depth = path.matches('/').count();
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let indent = "  ".repeat(depth + 2);
+        let (style, size) = if item.dir {
+            (ansi::folder(), String::new())
+        } else {
+            (String::new(), fmt::size(item.size))
+        };
+        let room = cols.saturating_sub(indent.len() + size.len() + 4);
+        let name = fmt::ellipsize(name, room);
+        let pad = room.saturating_sub(unicode_width::UnicodeWidthStr::width(name.as_str()));
+        writeln!(out, "{indent}{style}{name}{reset}{:pad$}  {subtle}{size}{reset}", "")?;
+    }
+    if items.len() > LIMIT {
+        writeln!(out, "    {subtle}… and more{reset}")?;
+    }
+    Ok(())
 }
 
 pub fn is_text(entry: &Entry) -> bool {

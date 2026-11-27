@@ -325,13 +325,26 @@ fn act(
         }
         Action::Extract => {
             if let Some(entry) = state.current().filter(|e| archive::is_archive(&e.path)) {
-                let dest = ops::free_name(&state.dir.join(archive::stem(&entry.path)));
-                let name =
-                    dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let result = archive::extract(&entry.path, &dest);
+                let result = archive::unpack(&entry.path, &state.dir);
                 refresh(state, ui, screen)?;
-                state.focus(&name);
-                report(state, result.map(|()| format!("Extracted to {name}")));
+                let name = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|s| s.path.file_name())
+                    .map(|n| n.to_string_lossy().into_owned());
+                if let Some(name) = &name {
+                    state.focus(name);
+                }
+                report(
+                    state,
+                    result.map(|s| {
+                        format!(
+                            "Extracted {} to {}",
+                            fmt::count(s.files, "file"),
+                            name.unwrap_or_default()
+                        )
+                    }),
+                );
             }
         }
         Action::Open => {

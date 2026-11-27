@@ -54,13 +54,25 @@ fn execute(cli: &Cli, resume: Option<term::Resume>) -> io::Result<bool> {
         tui::run(start, &ctx, cli.cwd_file.as_deref(), resume)?;
         return Ok(true);
     }
+    if cli.tree || cli.du || cli.stats || cli.hex {
+        let mut out = writer(tty);
+        let ok = if cli.tree {
+            view::tree::show(&mut out, &cli.paths, cli.depth, cli.all)?
+        } else if cli.du {
+            view::du::show(&mut out, &cli.paths, ctx.geo.cols)?
+        } else if cli.stats {
+            view::stats::show(&mut out, &cli.paths, cli.all)?
+        } else {
+            view::hex::paths(&mut out, &cli.paths)?
+        };
+        out.flush()?;
+        return Ok(ok);
+    }
     if cli.wants_cat() {
         return view::cat::paths(&cli.paths, &ctx, cli.paging);
     }
 
-    let stdout = io::stdout().lock();
-    let sink: Box<dyn Write> = if tty { Box::new(stdout) } else { Box::new(Plain::new(stdout)) };
-    let mut out = BufWriter::with_capacity(1 << 16, sink);
+    let mut out = writer(tty);
     let ok = if cli.look {
         view::look::paths(&mut out, &cli.paths, &ctx)?
     } else {
@@ -108,6 +120,13 @@ fn env_command(cli: &Cli) -> Option<io::Result<()>> {
     } else {
         return None;
     })
+}
+
+/// Buffered stdout; escape sequences are stripped when it is not a terminal.
+fn writer(tty: bool) -> BufWriter<Box<dyn Write>> {
+    let stdout = io::stdout().lock();
+    let sink: Box<dyn Write> = if tty { Box::new(stdout) } else { Box::new(Plain::new(stdout)) };
+    BufWriter::with_capacity(1 << 16, sink)
 }
 
 fn probe(cli: &Cli, tty: bool) -> Caps {

@@ -27,6 +27,17 @@ lx --json -a . | jq -r 'select(.kind == "image") | "\(.name) \(.width)x\(.height
 lx --json src | jq -s 'map(.lines // 0) | add'                   # total lines
 ```
 
+## Small tools
+
+```sh
+lx -T -L 2 src   # tree with git marks and sizes, skipping ignored files (-a: everything)
+lx --du .        # disk usage per entry, largest first
+lx --stats .     # files, lines, blank lines and bytes per language
+lx --hex f.bin   # hex dump
+```
+
+All print plain text when piped.
+
 ## Read files
 
 `lx file.rs` prints the file. In a pipe it prints the raw bytes, exactly like `cat`, so it is safe to use anywhere.
