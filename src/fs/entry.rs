@@ -18,8 +18,9 @@ pub struct Entry {
 
 impl Entry {
     pub fn new(path: PathBuf, name: String) -> Self {
-        let symlink = fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink());
-        let meta = fs::metadata(&path).ok();
+        let link = fs::symlink_metadata(&path).ok();
+        let symlink = link.as_ref().is_some_and(Metadata::is_symlink);
+        let meta = if symlink { fs::metadata(&path).ok() } else { link };
         Self { path, name, meta, symlink, kind: OnceLock::new() }
     }
 

@@ -46,6 +46,11 @@ impl Kind {
             "zip" | "tar" | "gz" | "tgz" | "xz" | "zst" | "bz2" | "7z" | "rar" | "lz4" | "lzma"
             | "deb" | "rpm" | "jar" | "iso" | "dmg" | "apk" | "whl" | "nar" => Self::Archive,
             "md" | "markdown" | "txt" | "rst" | "org" | "adoc" | "tex" | "log" => Self::Prose,
+            "rs" | "py" | "js" | "mjs" | "cjs" | "jsx" | "tsx" | "go" | "c" | "h" | "cpp"
+            | "cc" | "hpp" | "java" | "kt" | "swift" | "rb" | "php" | "lua" | "zig" | "nix"
+            | "sh" | "bash" | "zsh" | "fish" | "toml" | "yaml" | "yml" | "json" | "css"
+            | "scss" | "html" | "xml" | "sql" | "hs" | "ml" | "ex" | "exs" | "erl" | "clj"
+            | "scala" | "dart" | "vue" | "svelte" => Self::Code,
             _ if text() => Self::Code,
             _ if entry.is_exec() => Self::Executable,
             _ => Self::Binary,

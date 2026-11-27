@@ -54,13 +54,13 @@ pub fn show(out: &mut impl Write, entries: &[Entry], ctx: &Ctx) -> io::Result<()
         entries,
         1,
         |e| Row { item: Item::new(e, ctx, px), kind: e.kind_name(), date: fmt::date(e.modified()) },
-        |rows| {
+        |rows, idle| {
             for row in rows {
                 let bg = if index % 2 == 1 { stripe.as_str() } else { "" };
                 emit(out, row, &cols, ctx, bg)?;
                 index += 1;
             }
-            out.flush()
+            if idle { out.flush() } else { Ok(()) }
         },
     )?;
     writeln!(out)

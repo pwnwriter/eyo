@@ -1,5 +1,6 @@
 mod app;
 mod cli;
+mod env;
 mod fs;
 mod render;
 mod term;

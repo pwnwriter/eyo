@@ -40,7 +40,10 @@ pub fn show(out: &mut impl Write, entries: &[Entry], tile: u16, ctx: &Ctx) -> io
         entries,
         grid.per_row,
         |e| Item::new(e, ctx, grid.px),
-        |row| emit(out, row, &grid, ctx),
+        |row, idle| {
+            emit(out, row, &grid, ctx)?;
+            if idle { out.flush() } else { Ok(()) }
+        },
     )
 }
 
@@ -67,6 +70,5 @@ fn emit(out: &mut impl Write, row: &[Item], grid: &Grid, ctx: &Ctx) -> io::Resul
         write!(buf, "\x1b[{col}G{subtle}{summary}{}", ansi::RESET).unwrap();
     }
     buf.push_str("\r\n");
-    out.write_all(buf.as_bytes())?;
-    out.flush()
+    out.write_all(buf.as_bytes())
 }

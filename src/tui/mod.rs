@@ -132,6 +132,7 @@ pub fn run(
                         Event::Mouse(m) => mouse(m, &mut tabs, &mut ui, &mut screen)?,
                         Event::Resize(..) => {
                             settle_resize()?;
+                            ui.images.hide(&mut screen.out)?;
                             ui.geo = Geometry::detect();
                             ui.previews.invalidate();
                             None

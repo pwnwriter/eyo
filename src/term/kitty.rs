@@ -23,14 +23,14 @@ pub fn place(out: &mut impl Write, src: Source, cols: u16, rows: u16) -> io::Res
     send(out, &format!("a=T,f=100,c={cols},r={rows},C=1,q=2"), src)
 }
 
-/// Upload an image under `id` without showing it.
-pub fn transmit(out: &mut impl Write, id: u32, src: Source) -> io::Result<()> {
-    send(out, &format!("a=t,f=100,i={id},q=2"), src)
+/// Like `place`, under `id`, so it can be removed on its own later.
+pub fn show(out: &mut impl Write, id: u32, src: Source, cols: u16, rows: u16) -> io::Result<()> {
+    send(out, &format!("a=T,f=100,i={id},c={cols},r={rows},C=1,q=2"), src)
 }
 
-/// Show an uploaded image at the cursor.
-pub fn put(out: &mut impl Write, id: u32, cols: u16, rows: u16) -> io::Result<()> {
-    write!(out, "\x1b_Ga=p,i={id},c={cols},r={rows},C=1,q=2\x1b\\")
+/// Remove image `id` and free its pixels.
+pub fn delete(out: &mut impl Write, id: u32) -> io::Result<()> {
+    write!(out, "\x1b_Ga=d,d=I,i={id},q=2\x1b\\")
 }
 
 /// Remove every placement, keeping uploaded images for reuse.

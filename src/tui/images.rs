@@ -9,15 +9,15 @@ use crate::view::{Pixels, Thumbs};
 
 type Key = (PathBuf, (u32, u32));
 
-enum Slot {
-    Pending,
-    Ready { id: u32, pixels: Pixels, uploaded: bool },
-}
-
-/// Thumbnails rendered in the background, uploaded to the terminal once
-/// under a stable id, then placed as often as frames need them.
+/// Thumbnails rendered in the background, and the images currently on screen.
+///
+/// Frames are diffed: an image that stays put is left alone, a new one is sent
+/// with its pixels under a fresh id, and one that went away is freed. Nothing
+/// relies on the terminal keeping pixels that are no longer shown, which some
+/// terminals don't.
 pub struct Images {
-    slots: HashMap<Key, Slot>,
+    ready: HashMap<Key, Option<Pixels>>,
+    shown: HashMap<(u16, u16), Shown>,
     next_id: u32,
     tx: Sender<(Key, Pixels)>,
     rx: Receiver<(Key, Pixels)>,
@@ -31,10 +31,16 @@ pub struct Placement {
     pub rows: u16,
 }
 
+struct Shown {
+    key: Key,
+    size: (u16, u16),
+    id: u32,
+}
+
 impl Images {
     pub fn new() -> Self {
         let (tx, rx) = channel();
-        Self { slots: HashMap::new(), next_id: 1, tx, rx }
+        Self { ready: HashMap::new(), shown: HashMap::new(), next_id: 1, tx, rx }
     }
 
     /// Queue a render if needed; `Some` once the thumbnail is ready.
@@ -46,11 +52,11 @@ impl Images {
         px: (u32, u32),
     ) -> Option<Key> {
         let key = (entry.path.clone(), px);
-        match self.slots.get(&key) {
-            Some(Slot::Ready { .. }) => Some(key),
-            Some(Slot::Pending) => None,
+        match self.ready.get(&key) {
+            Some(Some(_)) => Some(key),
+            Some(None) => None,
             None => {
-                self.slots.insert(key.clone(), Slot::Pending);
+                self.ready.insert(key.clone(), None);
                 let (tx, entry) = (self.tx.clone(), entry.clone());
                 scope.spawn(move |_| {
                     let _ = tx.send((key, thumbs.get(&entry, px)));
@@ -64,37 +70,92 @@ impl Images {
     pub fn collect(&mut self) -> bool {
         let mut any = false;
         while let Ok((key, pixels)) = self.rx.try_recv() {
-            let id = self.next_id;
-            self.next_id += 1;
-            self.slots.insert(key, Slot::Ready { id, pixels, uploaded: false });
+            self.ready.insert(key, Some(pixels));
             any = true;
         }
         any
     }
 
-    pub fn place(
+    /// Bring the screen in line with `placements`, touching only what changed.
+    pub fn show(
         &mut self,
         out: &mut impl Write,
         thumbs: &Thumbs,
-        p: &Placement,
+        placements: &[Placement],
     ) -> io::Result<()> {
-        let Some(Slot::Ready { id, pixels, uploaded }) = self.slots.get_mut(&p.key) else {
-            return Ok(());
-        };
-        if matches!(pixels, Pixels::None) {
-            return Ok(());
+        let mut next = HashMap::with_capacity(placements.len());
+        for p in placements {
+            let Some(Some(pixels)) = self.ready.get(&p.key) else { continue };
+            if matches!(pixels, Pixels::None) {
+                continue;
+            }
+            let (pos, size) = ((p.row, p.col), (p.cols, p.rows));
+            if let Some(old) = self.shown.remove(&pos) {
+                if old.key == p.key && old.size == size {
+                    next.insert(pos, old);
+                    continue;
+                }
+                kitty::delete(out, old.id)?;
+            }
+            let id = self.next_id;
+            self.next_id = self.next_id.wrapping_add(1).max(1);
+            write!(out, "\x1b[{};{}H", p.row, p.col)?;
+            thumbs.show(out, id, pixels, p.cols, p.rows)?;
+            next.insert(pos, Shown { key: p.key.clone(), size, id });
         }
-        if !*uploaded {
-            thumbs.transmit(out, *id, pixels)?;
-            *uploaded = true;
+        for (_, gone) in self.shown.drain() {
+            kitty::delete(out, gone.id)?;
         }
-        write!(out, "\x1b[{};{}H", p.row, p.col)?;
-        kitty::put(out, *id, p.cols, p.rows)
+        self.shown = next;
+        Ok(())
     }
 
-    /// Forget everything, e.g. after files changed on disk.
-    pub fn reset(&mut self, out: &mut impl Write) -> io::Result<()> {
-        self.slots.retain(|_, slot| matches!(slot, Slot::Pending));
+    /// Take every image off the screen, e.g. before a resize or another program.
+    pub fn hide(&mut self, out: &mut impl Write) -> io::Result<()> {
+        self.shown.clear();
         kitty::free(out)
+    }
+
+    /// Hide everything and forget rendered pixels, after files changed on disk.
+    pub fn reset(&mut self, out: &mut impl Write) -> io::Result<()> {
+        self.ready.retain(|_, pixels| pixels.is_none());
+        self.hide(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::view::Medium;
+
+    fn frame(images: &mut Images, at: &[(u16, &str)]) -> String {
+        let thumbs = Thumbs { cache: None, medium: Medium::Direct };
+        let placements: Vec<_> = at
+            .iter()
+            .map(|&(row, name)| Placement { key: key(name), row, col: 1, cols: 2, rows: 1 })
+            .collect();
+        let mut out = Vec::new();
+        images.show(&mut out, &thumbs, &placements).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    fn key(name: &str) -> Key {
+        (PathBuf::from(name), (8, 8))
+    }
+
+    #[test]
+    fn redraws_only_what_changed() {
+        let mut images = Images::new();
+        for name in ["a", "b", "c"] {
+            images.ready.insert(key(name), Some(Pixels::Fresh(b"png".to_vec())));
+        }
+        let first = frame(&mut images, &[(1, "a"), (2, "b")]);
+        assert_eq!(first.matches("a=T").count(), 2, "both sent with pixels");
+
+        assert_eq!(frame(&mut images, &[(1, "a"), (2, "b")]), "", "nothing moved, nothing sent");
+
+        let scrolled = frame(&mut images, &[(1, "b"), (2, "c")]);
+        assert_eq!(scrolled.matches("a=T").count(), 2, "moved images are re-sent, never re-placed");
+        assert_eq!(scrolled.matches("a=d,d=I").count(), 2, "and the old ones are freed");
     }
 }

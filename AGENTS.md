@@ -17,6 +17,7 @@ nix build                        # the flake must keep building (git add new fil
 - `term/`: geometry, the one-round-trip probe, kitty graphics, the alternate screen, `Plain` (strips escapes for pipes), OSC 7577 `Resume`.
 - `render/`: thumbnails drawn with tiny-skia, plus syntect highlighting.
 - `view/`: grid, list, Quick Look, cat, plain and json output.
+- `env/`: the built-in direnv: shell hooks, `.envrc` loading and diffing (`mod.rs`), approvals (`allow.rs`), cached Nix shells (`nix.rs`), and the bash stdlib (`stdlib.sh`).
 - `viewer.rs`: the full-screen reader. `tui/`: the `lx -i` file manager (state, tabs, keys, mouse, draw, ops).
 
 ## Conventions

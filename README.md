@@ -11,6 +11,7 @@ A replacement for `ls`, `bat` and yazi, with real previews. It works in any term
 | `lx file.rs`     | `bat`    | Highlighted source with git change bars, in lx's own viewer when it's long  |
 | `lx -p FILE…`    |          | Quick Look: a big preview and a Get Info panel                              |
 | `lx -i`          | yazi     | A file manager with live previews, mouse support and file operations        |
+| `lx --hook zsh`  | direnv, nix-direnv | Loads `.envrc` per folder, with cached, GC-rooted Nix shells     |
 
 ## File manager: `lx -i`
 
@@ -73,6 +74,30 @@ change bars, wrapped long lines, and search.
 Files that fit on screen are printed inline. `--paging always|never` overrides that. Piped output (`lx f | grep`)
 is the file's raw bytes, like `bat`.
 
+## direnv and nix-direnv, built in
+
+Replace `eval "$(direnv hook zsh)"` in your shell config with:
+
+```sh
+eval "$(lx --hook zsh)"     # or bash; fish: lx --hook fish | source
+```
+
+Your `.envrc` files keep working. lx ships the parts of direnv's stdlib that people use: `use flake`, `use nix`,
+`PATH_add`, `path_add`, `dotenv`, `dotenv_if_exists`, `watch_file`, `source_env`, `source_up`, `env_vars_required`,
+`strict_env`, `has`, `log_status`. Folders you already allowed in direnv stay allowed, because lx records approvals the
+same way direnv does and reads direnv's list too.
+
+- `lx --allow` approves the `.envrc` here. In a folder with a `flake.nix` and no `.envrc`, it writes `use flake` first.
+- `lx --deny` blocks it again. Editing an `.envrc` blocks it until you approve it again, like direnv.
+- `lx --reload` rebuilds cached Nix shells and reloads.
+- **`use flake` and `use nix` work like nix-direnv.** The dev shell is built once, linked from lx's cache so
+  `nix-collect-garbage` keeps it, and reused until `flake.nix`, `flake.lock` or `devshell.toml` change. A new shell
+  loads it in about 0.1 s without evaluating Nix. If a rebuild fails, the previous environment stays.
+- **Each prompt costs a few milliseconds.** When nothing changed, the hook only checks file timestamps and prints
+  nothing.
+- Leaving the folder puts every variable back exactly as it was. Anything an `.envrc` prints goes to stderr, so it
+  never breaks your shell.
+
 ## For scripts and agents
 
 - `lx --json PATH…` prints one JSON object per entry (NDJSON): kind, size, item count, line count, image size, git state, tags and more. It runs in parallel and never waits on the terminal.
@@ -97,6 +122,37 @@ graphics probe; `--theme light|dark` overrides it. Freedesktop tags (`user.xdg.t
 ## Nix
 
 ```sh
-nix run . -- -i      # build & run
-nix develop          # Rust stable (≥ 1.100) + rust-analyzer, clippy, nextest, previewers
+nix run github:pwnwriter/lsx -- -i   # try it
+nix develop                         # Rust stable (≥ 1.100) + rust-analyzer, clippy, nextest, previewers
 ```
+
+The package includes the PDF and video previewers, bash/zsh/fish completions, and the agent skill.
+
+**Home Manager**
+
+```nix
+{
+  inputs.lx.url = "github:pwnwriter/lsx";
+
+  # in your Home Manager config:
+  imports = [ inputs.lx.homeModules.default ];
+  programs.lx = {
+    enable = true;
+    envHook = true;       # replaces direnv + nix-direnv (default)
+    cdFunction = "l";     # `l` opens lx -i and cds on quit (default; null to skip)
+    lsAliases = false;    # ls -> lx, ll -> lx -l
+    agentSkill = false;   # ~/.claude/skills/lx for Claude Code
+  };
+  programs.direnv.enable = false;   # lx takes over; you get a warning if both are on
+}
+```
+
+Shell integration follows Home Manager's usual `enableBashIntegration`, `enableZshIntegration` and
+`enableFishIntegration` options.
+
+**NixOS**: `imports = [ inputs.lx.nixosModules.default ];` with the same `programs.lx` options (except `agentSkill`),
+applied to every user's interactive bash, zsh and fish.
+
+**Overlay**: `nixpkgs.overlays = [ inputs.lx.overlays.default ];` gives you `pkgs.lx`.
+
+Without Nix: `lx --completions zsh > ~/.zfunc/_lx` (or bash, fish).

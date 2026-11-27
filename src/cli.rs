@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use clap::{CommandFactory, Parser, ValueEnum};
 use serde_json::{Value, json};
 
+use crate::env::Shell;
 use crate::fs::{Order, SortKey};
 
 /// `ls` with previews: a Finder-like grid for terminals that speak the kitty
@@ -93,6 +94,38 @@ pub struct Cli {
     /// Describe every flag, exit code and JSON field as JSON, then exit.
     #[arg(long)]
     pub help_json: bool,
+
+    /// Print the shell hook that replaces direnv: eval "$(lx --hook zsh)".
+    #[arg(long, value_enum, value_name = "SHELL")]
+    pub hook: Option<Shell>,
+
+    /// Approve the .envrc for PATH (with only a flake.nix, write `use flake` first).
+    #[arg(long)]
+    pub allow: bool,
+
+    /// Revoke approval of the .envrc for PATH.
+    #[arg(long)]
+    pub deny: bool,
+
+    /// Rebuild cached Nix shells for PATH and reload its .envrc.
+    #[arg(long)]
+    pub reload: bool,
+
+    /// Print shell completions.
+    #[arg(long, value_enum, value_name = "SHELL")]
+    pub completions: Option<clap_complete::Shell>,
+
+    #[arg(long, hide = true, value_enum, value_name = "SHELL")]
+    pub env_diff: Option<Shell>,
+
+    #[arg(long, hide = true)]
+    pub env_dump: bool,
+
+    #[arg(long, hide = true, value_name = "REF")]
+    pub use_flake: Option<String>,
+
+    #[arg(long, hide = true, value_name = "FILE")]
+    pub use_nix: Option<PathBuf>,
 }
 
 impl Cli {
@@ -161,6 +194,7 @@ pub fn schema() -> Value {
             "LX_GRAPHICS": "auto | always | never: default for --graphics",
             "TERM=dumb, CI": "skip the terminal probe; text only",
             "OSC7577_TOKEN": "set by the terminal: lx -i registers how to resume after a restart",
+            "LX_ENV": "set by the shell hook (lx --hook): what .envrc is loaded",
         },
     })
 }

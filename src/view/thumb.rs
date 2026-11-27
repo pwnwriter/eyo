@@ -55,9 +55,16 @@ impl Thumbs {
         self.with_source(px, |src| kitty::place(out, src, cols, rows))
     }
 
-    /// Upload under `id` for repeated placement.
-    pub fn transmit(&self, out: &mut impl Write, id: u32, px: &Pixels) -> io::Result<()> {
-        self.with_source(px, |src| kitty::transmit(out, id, src))
+    /// Like `place`, under `id` so it can be removed alone.
+    pub fn show(
+        &self,
+        out: &mut impl Write,
+        id: u32,
+        px: &Pixels,
+        cols: u16,
+        rows: u16,
+    ) -> io::Result<()> {
+        self.with_source(px, |src| kitty::show(out, id, src, cols, rows))
     }
 
     fn with_source(
@@ -84,12 +91,13 @@ impl Thumbs {
 }
 
 /// Build every item on all cores; hand `emit` consecutive chunks in order,
-/// each the moment it's complete.
+/// each the moment it's complete. `idle` is true on the last chunk of a
+/// burst, when it's worth flushing.
 pub fn stream<I: Sync, T: Send>(
     items: &[I],
     chunk: usize,
     build: impl Fn(&I) -> T + Sync,
-    mut emit: impl FnMut(&[T]) -> io::Result<()>,
+    mut emit: impl FnMut(&[T], bool) -> io::Result<()>,
 ) -> io::Result<()> {
     let chunk = chunk.max(1);
     let (tx, rx) = mpsc::channel();
@@ -103,16 +111,27 @@ pub fn stream<I: Sync, T: Send>(
 
         let mut slots: Vec<Option<T>> = items.iter().map(|_| None).collect();
         let mut done = 0;
-        for (i, value) in rx {
+        let mut next = rx.recv().ok();
+        while let Some((i, value)) = next {
             slots[i] = Some(value);
+            next = rx.try_recv().ok();
+            let idle = next.is_none();
+            let mut ready = Vec::new();
             loop {
                 let end = (done + chunk).min(items.len());
                 if done == end || slots[done..end].iter().any(Option::is_none) {
                     break;
                 }
-                let ready: Vec<T> = slots[done..end].iter_mut().filter_map(Option::take).collect();
-                emit(&ready)?;
+                ready
+                    .push(slots[done..end].iter_mut().filter_map(Option::take).collect::<Vec<T>>());
                 done = end;
+            }
+            let last = ready.len().saturating_sub(1);
+            for (n, chunk) in ready.iter().enumerate() {
+                emit(chunk, idle && n == last)?;
+            }
+            if next.is_none() {
+                next = rx.recv().ok();
             }
         }
         Ok(())

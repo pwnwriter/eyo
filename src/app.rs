@@ -10,7 +10,7 @@ use crate::ui::theme::{self, Mode};
 use crate::view::{self, Ctx, Layout, Medium, Thumbs};
 
 pub fn run(cli: &Cli) -> ExitCode {
-    let resume = term::Resume::take();
+    let resume = if cli.interactive { term::Resume::take() } else { None };
     match execute(cli, resume) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
@@ -26,6 +26,9 @@ fn execute(cli: &Cli, resume: Option<term::Resume>) -> io::Result<bool> {
     if cli.help_json {
         writeln!(io::stdout().lock(), "{:#}", crate::cli::schema())?;
         return Ok(true);
+    }
+    if let Some(done) = env_command(cli) {
+        return done.map(|()| true);
     }
     if cli.json {
         let (groups, ok) = Group::collect(&cli.paths, cli.all, cli.order());
@@ -74,6 +77,37 @@ fn execute(cli: &Cli, resume: Option<term::Resume>) -> io::Result<bool> {
     };
     out.flush()?;
     Ok(ok)
+}
+
+/// The direnv side of lx, which never touches the terminal.
+fn env_command(cli: &Cli) -> Option<io::Result<()>> {
+    use crate::env::{self, nix};
+    let path = cli.paths.first().map_or(Path::new("."), PathBuf::as_path);
+    let print = |rc: PathBuf| writeln!(io::stdout().lock(), "{}", rc.display());
+    if let Some(shell) = cli.completions {
+        let mut cmd = <Cli as clap::CommandFactory>::command();
+        clap_complete::generate(shell, &mut cmd, "lx", &mut io::stdout().lock());
+        return Some(Ok(()));
+    }
+    Some(if let Some(shell) = cli.hook {
+        env::hook(shell)
+    } else if let Some(shell) = cli.env_diff {
+        env::diff(shell)
+    } else if cli.env_dump {
+        env::dump()
+    } else if cli.allow {
+        env::allow(path)
+    } else if cli.deny {
+        env::deny(path)
+    } else if cli.reload {
+        env::reload(path)
+    } else if let Some(r) = &cli.use_flake {
+        nix::env(&nix::Source::Flake(r)).and_then(print)
+    } else if let Some(f) = &cli.use_nix {
+        nix::env(&nix::Source::File(f)).and_then(print)
+    } else {
+        return None;
+    })
 }
 
 fn probe(cli: &Cli, tty: bool) -> Caps {

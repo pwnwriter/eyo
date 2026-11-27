@@ -10,7 +10,6 @@ use super::state::{Clip, Pane, Prompt, State};
 use super::tabs::Tabs;
 use super::{Hit, Ui, clipboard};
 use crate::fs::{Entry, SortKey};
-use crate::term::kitty;
 use crate::ui::{ansi, fmt};
 use crate::view::{Ctx, look};
 
@@ -37,12 +36,17 @@ pub fn frame<'s>(
         let message = "make the window a little bigger";
         let (row, col) = (h / 2 + 1, (w.saturating_sub(message.len() as u16) / 2).max(1));
         out.extend_from_slice(b"\x1b[?2026h\x1b[H\x1b[2J");
-        kitty::clear(out)?;
+        ui.images.hide(out)?;
         write!(out, "\x1b[{row};{col}H{}{message}{}\x1b[?2026l", ansi::subtle(), ansi::RESET)?;
         return Ok(());
     }
 
-    out.extend_from_slice(b"\x1b[?2026h\x1b[H\x1b[2J");
+    // Erase line by line: clearing the whole screen also wipes images in some
+    // terminals, and the ones that did not move should stay.
+    out.extend_from_slice(b"\x1b[?2026h");
+    for row in 1..=h {
+        write!(out, "\x1b[{row};1H\x1b[2K")?;
+    }
     let bar = tab_bar(tabs, ui, w);
     let state = tabs.current();
     header(out, state, ui, w, &bar)?;
@@ -52,10 +56,7 @@ pub fn frame<'s>(
     }
     status(out, state, w, h)?;
 
-    kitty::clear(out)?;
-    for p in &placements {
-        ui.images.place(out, &ctx.thumbs, p)?;
-    }
+    ui.images.show(out, &ctx.thumbs, &placements)?;
     out.extend_from_slice(b"\x1b[?2026l");
     Ok(())
 }
