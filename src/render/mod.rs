@@ -4,6 +4,7 @@ pub mod highlight;
 mod minimap;
 mod raster;
 pub mod syntax;
+mod tile;
 
 use anyhow::{Result, bail};
 use image::ImageEncoder as _;
@@ -32,16 +33,22 @@ fn paint(entry: &Entry, kind: Kind, w: u32, h: u32) -> Result<Pixmap> {
     let bounds = Rect::from_xywh(0.0, 0.0, w as f32, h as f32).expect("non-empty tile");
     let area = draw::inset(bounds, (w.min(h) as f32 * 0.06).max(2.0));
 
+    // A row-sized icon: pictures stay pictures, everything else is a tile.
+    let tiny = w.min(h) as f32 <= tile::TINY;
     let content = match kind {
         Kind::Image => raster::image(&mut canvas, area, &entry.path),
         Kind::Pdf => raster::pdf(&mut canvas, area, &entry.path),
         Kind::Video => raster::video(&mut canvas, area, &entry.path),
-        Kind::Code | Kind::Prose => minimap::draw(&mut canvas, area, &entry.path, kind),
+        Kind::Code | Kind::Prose if !tiny => minimap::draw(&mut canvas, area, &entry.path, kind),
         _ => Err(anyhow::anyhow!("no content preview")),
     };
     if content.is_err() {
         canvas.fill(Color::TRANSPARENT);
-        glyph::draw(&mut canvas, area, kind, entry.is_hidden());
+        if tiny {
+            tile::draw(&mut canvas, bounds, kind, entry.is_hidden());
+        } else {
+            glyph::draw(&mut canvas, area, kind, entry.is_hidden());
+        }
     }
     Ok(canvas)
 }

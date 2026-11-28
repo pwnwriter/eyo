@@ -223,7 +223,7 @@ impl Ui {
     }
 
     fn crumb_at(&self, row: u16, col: u16) -> Option<PathBuf> {
-        (row == 0)
+        (row == draw::BAR - 1)
             .then(|| self.crumbs.iter().find(|(from, to, _)| (*from..*to).contains(&col)))
             .flatten()
             .map(|(.., path)| path.clone())
@@ -241,10 +241,10 @@ impl Ui {
         let (row, col) = self.hover?;
         let button =
             self.buttons.iter().find(|(r, from, to, _)| *r == row && (*from..*to).contains(&col));
-        let crumb = (row == 0)
+        let crumb = (row == draw::BAR - 1)
             .then(|| self.crumbs.iter().find(|(from, to, _)| (*from..*to).contains(&col)))
             .flatten();
-        button.map(|&(r, f, t, _)| (r, f, t)).or(crumb.map(|&(f, t, _)| (0, f, t)))
+        button.map(|&(r, f, t, _)| (r, f, t)).or(crumb.map(|&(f, t, _)| (draw::BAR - 1, f, t)))
     }
 
     fn button_at(&self, row: u16, col: u16) -> Option<Tap> {
@@ -885,7 +885,7 @@ mod tests {
             pressed: None,
             grabbed: None,
             buttons: vec![(0, 0, 3, Tap::Back)],
-            tab_row: 1,
+            tab_row: draw::BAR,
             selecting: false,
             parent: None,
             motion: motion::Motion::default(),
@@ -905,11 +905,11 @@ mod tests {
         assert_eq!(ui.entry_at(4, 5, 10, 50), Some(13));
         assert_eq!(ui.entry_at(4, 60, 0, 50), None, "preview pane is not a row");
         assert_eq!(ui.entry_at(4, 5, 0, 2), None, "past the last entry");
-        assert_eq!(ui.crumb_at(0, 6), Some(PathBuf::from("/home/me")));
-        assert_eq!(ui.crumb_at(0, 3), None, "the separator is not a crumb");
+        assert_eq!(ui.crumb_at(draw::BAR - 1, 6), Some(PathBuf::from("/home/me")));
+        assert_eq!(ui.crumb_at(draw::BAR - 1, 3), None, "the separator is not a crumb");
         let ui = Ui { tabs: vec![(60, 70), (70, 78)], ..ui };
-        assert_eq!(ui.tab_at(1, 72), Some(1));
-        assert_eq!(ui.tab_at(0, 72), None, "tabs live on their own row");
+        assert_eq!(ui.tab_at(draw::BAR, 72), Some(1));
+        assert_eq!(ui.tab_at(draw::BAR - 1, 72), None, "tabs live on their own row");
         assert_eq!(ui.button_at(0, 1), Some(Tap::Back));
     }
 

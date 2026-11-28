@@ -109,8 +109,8 @@ Every command is noted with **where it ran, whether it worked and how long it to
 
 - Commands coloured like your shell, the letters you typed highlighted.
 - A green or red dot per row, plus folder and age: `✗ exit 1 · 4.3s · 14 runs · ~/proj/api`.
-- `Tab` switches **All · Here · Session**. Repeats fold into one row.
-- Imports your zsh, bash or fish history on first run.
+- `Enter` runs it, `→` puts it on the line to edit, `Tab` switches **All · Here · Session**.
+- Reads your zsh, bash or fish history file as it grows, so nothing typed before setup is missing.
 
 ```sh
 eyo history -l -q docker    # or --json for scripts

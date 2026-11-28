@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use super::{Entry, Kind};
 use crate::ui::theme;
 
-const VERSION: u64 = 4;
+const VERSION: u64 = 5;
 
 /// One PNG per (file identity, tile size, theme). The terminal is handed the
 /// path, so warm runs never touch pixels.

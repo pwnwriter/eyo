@@ -102,6 +102,12 @@ fn paint(canvas: &mut Pixmap, area: Rect, img: DynamicImage, frame: Frame) -> Re
     if sw == 0 || sh == 0 {
         bail!("empty image");
     }
+    // Row-sized: fill a rounded square like the other small tiles.
+    if area.height() <= super::tile::TINY {
+        let side = sw.min(sh);
+        let square = img.crop_imm((sw - side) / 2, (sh - side) / 2, side, side);
+        return tile(canvas, area, square);
+    }
     let target = draw::fit(area, sw as f32 / sh as f32);
     let (tw, th) =
         ((target.width().round() as u32).max(1), (target.height().round() as u32).max(1));
@@ -153,6 +159,32 @@ fn paint(canvas: &mut Pixmap, area: Rect, img: DynamicImage, frame: Frame) -> Re
     if frame == Frame::Video {
         play_badge(canvas, rect);
     }
+    Ok(())
+}
+
+fn tile(canvas: &mut Pixmap, area: Rect, img: DynamicImage) -> Result<()> {
+    let rect = draw::inset(draw::fit(area, 1.0), 0.5);
+    let side = (rect.width().round() as u32).max(1);
+    let thumb = resize(img, side, side)?;
+    let outline = draw::rounded(rect, rect.width() * 0.27).context("degenerate")?;
+    let clip = draw::mask(canvas.width(), canvas.height(), &outline).context("mask")?;
+    canvas.draw_pixmap(
+        rect.x().round() as i32,
+        rect.y().round() as i32,
+        thumb.as_ref(),
+        &PixmapPaint::default(),
+        Transform::identity(),
+        Some(&clip),
+    );
+    let (edge, edge_alpha) = crate::ui::theme::get().hairline;
+    let stroke = tiny_skia::Stroke { width: 1.0, ..Default::default() };
+    canvas.stroke_path(
+        &outline,
+        &draw::solid(edge, edge_alpha),
+        &stroke,
+        Transform::identity(),
+        None,
+    );
     Ok(())
 }
 

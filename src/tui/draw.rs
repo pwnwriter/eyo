@@ -17,12 +17,16 @@ use crate::view::Ctx;
 const TILE: u16 = 14;
 const GAP: u16 = 3;
 const MIN_COLS: u16 = 30;
-const MIN_ROWS: u16 = 8;
+const MIN_ROWS: u16 = 10;
 /// Narrower than this, the screen is laid out for a phone: one column,
 /// compact toolbar, fewer table columns.
 const NARROW: u16 = 60;
 /// Rows of the phone dock: icons over labels.
 const DOCK: u16 = 2;
+/// The toolbar's row. Terminals that paint the edge rows' background out into
+/// the window padding (Ghostty, Rex) would smear a filled button there, so
+/// the first and last rows stay blank.
+pub const BAR: u16 = 2;
 
 pub fn frame<'s>(
     out: &mut Vec<u8>,
@@ -53,13 +57,14 @@ pub fn frame<'s>(
     for row in 1..=h {
         write!(out, "\x1b[{row};1H\x1b[2K")?;
     }
-    // Row 1 the toolbar, row 2 the tabs when there are several, the last row
-    // the status or the action bar; the view gets the rest.
-    let top = if tabs.len() > 1 { 3 } else { 2 };
+    // A blank first row, then the toolbar and the tabs when there are several;
+    // the status or action bar sits above a blank last row; the view gets the rest.
+    let top = BAR + if tabs.len() > 1 { 2 } else { 1 };
     // On a phone the buttons live in a dock at the bottom, under the thumb and
     // away from the top edge, which the system keeps for its own gestures.
     let dock = if w < NARROW { DOCK } else { 0 };
-    let body = h.saturating_sub(top + dock);
+    let foot = dock.max(1);
+    let body = h.saturating_sub(top + foot);
     if tabs.len() > 1 {
         tab_bar(out, tabs, ui, w)?;
     }
@@ -72,7 +77,7 @@ pub fn frame<'s>(
         Pane::Columns => columns(out, state, ui, ctx, scope, top, body, &mut placements)?,
         Pane::Gallery => gallery(out, state, ui, ctx, scope, top, body, &mut placements)?,
     }
-    bottom(out, state, ui, w, h - dock)?;
+    bottom(out, state, ui, w, h - foot)?;
     if dock > 0 {
         dock_bar(out, state, ui, w, h)?;
     }
@@ -110,7 +115,7 @@ fn toolbar(out: &mut impl Write, state: &State, ui: &mut Ui, w: u16) -> io::Resu
     for (label, back) in [(" ‹ ", true), (" › ", false)] {
         let look = if state.can_go(back) { Look::Quiet } else { Look::Off };
         let tap = if back { Tap::Back } else { Tap::Forward };
-        col += button(out, ui, (1, col), label, look, tap)?;
+        col += button(out, ui, (BAR, col), label, look, tap)?;
     }
 
     // The right-hand cluster, measured first so the path gets what is left.
@@ -146,7 +151,7 @@ fn toolbar(out: &mut impl Write, state: &State, ui: &mut Ui, w: u16) -> io::Resu
     let start = w.saturating_sub(right_w);
     let mut x = start;
     for (label, look, tap, gap) in right {
-        x += button(out, ui, (1, x), &label, look, tap)? + gap;
+        x += button(out, ui, (BAR, x), &label, look, tap)? + gap;
     }
     path(out, state, ui, (col + 1, start.saturating_sub(1)))
 }
@@ -243,7 +248,7 @@ fn path(
         crumbs.remove(0);
     }
     let mut col = from;
-    write!(out, "\x1b[1;{col}H")?;
+    write!(out, "\x1b[{BAR};{col}H")?;
     if clipped {
         write!(out, "{subtle}… {reset}")?;
         col += 2;
@@ -252,7 +257,7 @@ fn path(
     for (i, (label, path)) in crumbs.into_iter().enumerate() {
         let label = fmt::ellipsize(&label, room.saturating_sub(2).max(4));
         let end = col + label.width() as u16;
-        let hot = button::over(ui.hover, 0, col - 1, end - 1);
+        let hot = button::over(ui.hover, BAR - 1, col - 1, end - 1);
         let style = match (hot, i == last) {
             (true, _) => format!("\x1b[4m{accent}{bold}"),
             (false, true) => bold.to_owned(),
@@ -277,7 +282,7 @@ fn tab_bar(out: &mut impl Write, tabs: &Tabs, ui: &mut Ui, w: u16) -> io::Result
     let (bold, subtle, reset) = (ansi::BOLD, ansi::subtle(), ansi::RESET);
     let labels = tabs.labels();
     let each = (w.saturating_sub(2) / labels.len() as u16).max(4);
-    ui.tab_row = 1;
+    ui.tab_row = BAR;
     for (i, label) in labels.iter().enumerate() {
         let x = 2 + i as u16 * each;
         let text = fmt::ellipsize(&format!("{} {label}", i + 1), usize::from(each - 2));
@@ -288,7 +293,7 @@ fn tab_bar(out: &mut impl Write, tabs: &Tabs, ui: &mut Ui, w: u16) -> io::Result
         } else {
             subtle.clone()
         };
-        write!(out, "\x1b[2;{x}H{style}{:lpad$}{text}{:rpad$}{reset}", "", "")?;
+        write!(out, "\x1b[{};{x}H{style}{:lpad$}{text}{:rpad$}{reset}", BAR + 1, "", "")?;
         ui.tabs.push((x - 1, x - 1 + each));
     }
     Ok(())

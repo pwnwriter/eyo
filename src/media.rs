@@ -73,7 +73,7 @@ impl Area {
     fn new(geo: Geometry) -> Self {
         let narrow = geo.cols < 60 || geo.rows < 16;
         if narrow {
-            let rows = geo.rows.saturating_sub(3).max(1);
+            let rows = geo.rows.saturating_sub(4).max(1);
             Self { top: 2, rows, left: 1, cols: geo.cols.max(1), narrow }
         } else {
             let rows = geo.rows.saturating_sub(4).max(1);
@@ -662,7 +662,7 @@ impl<'a> Viewer<'a> {
         };
         let cols = geo.cols;
         if a.narrow {
-            let info_row = geo.rows.saturating_sub(1).max(1);
+            let info_row = geo.rows.saturating_sub(2).max(1);
             let w = fmt::visible_width(&detail) as u16;
             write!(out, "\x1b[{info_row};{}H{detail}", cols.saturating_sub(w) / 2 + 1)?;
             let mut dock: Vec<(&str, Act)> = Vec::new();
@@ -676,7 +676,9 @@ impl<'a> Viewer<'a> {
             if many {
                 dock.push(("›", Act::Next));
             }
-            let row = geo.rows;
+            // Off the last row, whose background some terminals paint into
+            // the window padding.
+            let row = geo.rows.saturating_sub(1).max(1);
             let slot = (cols / dock.len() as u16).max(1);
             for (i, (label, act)) in dock.into_iter().enumerate() {
                 let from = i as u16 * slot + 1;
@@ -698,7 +700,7 @@ impl<'a> Viewer<'a> {
             return Ok(());
         }
 
-        let row = geo.rows;
+        let row = geo.rows.saturating_sub(1).max(1);
         let key = ansi::fg(t.fg);
         let mut items: Vec<(String, String, Act)> = Vec::new();
         if many {
@@ -1128,7 +1130,7 @@ mod tests {
     fn phones_get_a_dock() {
         let phone = Area::new(Geometry { cols: 44, rows: 30, cell_w: 10, cell_h: 20 });
         assert!(phone.narrow);
-        assert_eq!(phone.top + phone.rows, 29, "the dock keeps the last two rows");
+        assert_eq!(phone.top + phone.rows, 28, "the dock sits on the two rows above a blank one");
         let desk = Area::new(Geometry { cols: 160, rows: 50, cell_w: 10, cell_h: 20 });
         assert!(!desk.narrow);
     }

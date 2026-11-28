@@ -36,7 +36,9 @@ impl Drop for Raw {
 }
 
 /// The chosen command, or `None` when the user backs out.
-pub fn run(runs: &[Run], query: &str, session: &str) -> io::Result<Option<String>> {
+/// The chosen command, and whether to run it (Enter) or only put it on the
+/// line to edit (→).
+pub fn run(runs: &[Run], query: &str, session: &str) -> io::Result<Option<(String, bool)>> {
     let dir = std::env::var("PWD")
         .ok()
         .or_else(|| std::env::current_dir().ok().map(|d| d.display().to_string()))
@@ -45,9 +47,14 @@ pub fn run(runs: &[Run], query: &str, session: &str) -> io::Result<Option<String
     terminal::enable_raw_mode()?;
     let _raw = Raw;
     let (cols, rows) = terminal::size()?;
-    // Below the prompt line, which the shell redraws afterwards.
-    let height =
-        (usize::from(rows) * 3 / 5).clamp(6, 24).min(usize::from(rows).saturating_sub(1)).max(3);
+    // Below the prompt line, which the shell redraws afterwards: as tall as
+    // the list needs, up to 3/5 of the screen.
+    let most = super::entries(runs, Scope::All, &dir, session).len();
+    let height = (usize::from(rows) * 3 / 5)
+        .clamp(6, 24)
+        .min(most + 2)
+        .min(usize::from(rows).saturating_sub(1))
+        .max(3);
     write!(tty, "\r\n{}\x1b[{}A\r{MOUSE_ON}", "\n".repeat(height - 1), height - 1)?;
     tty.flush()?;
     // Clicks arrive in screen rows; the search line is on this one.
@@ -98,7 +105,7 @@ pub fn run(runs: &[Run], query: &str, session: &str) -> io::Result<Option<String
         match step {
             Step::Stay => {}
             Step::Pick(i) if i == p.selected => {
-                break hits.get(i).map(|&(_, i, _)| entries[i].last.command.clone());
+                break hits.get(i).map(|&(_, i, _)| (entries[i].last.command.clone(), true));
             }
             Step::Pick(i) => p.selected = i,
             Step::Set(scope) => {
@@ -119,8 +126,10 @@ pub fn run(runs: &[Run], query: &str, session: &str) -> io::Result<Option<String
                 (p.selected, p.top) = (0, 0);
                 p.cascade.start();
             }
-            Step::Done => {
-                break hits.get(p.selected).map(|&(_, i, _)| entries[i].last.command.clone());
+            Step::Done(run) => {
+                break hits
+                    .get(p.selected)
+                    .map(|&(_, i, _)| (entries[i].last.command.clone(), run));
             }
             Step::Quit => break None,
         }
@@ -157,7 +166,7 @@ enum Hot {
 #[derive(Clone, Copy, PartialEq)]
 enum Target {
     Scope(Scope),
-    Done,
+    Done(bool),
     Quit,
 }
 
@@ -168,7 +177,8 @@ enum Step {
     Set(Scope),
     /// A click on a row: select it, or use it if it already is.
     Pick(usize),
-    Done,
+    /// Use the selected command: run it, or only put it on the line.
+    Done(bool),
     Quit,
 }
 
@@ -176,7 +186,9 @@ impl Picker {
     fn key(&mut self, KeyEvent { code, modifiers, .. }: KeyEvent) -> Step {
         let ctrl = modifiers.contains(KeyModifiers::CONTROL);
         match code {
-            KeyCode::Enter => Step::Done,
+            KeyCode::Enter => Step::Done(true),
+            KeyCode::Right => Step::Done(false),
+            KeyCode::Char('e') if ctrl => Step::Done(false),
             KeyCode::Esc => Step::Quit,
             KeyCode::Char('c' | 'g') if ctrl => Step::Quit,
             KeyCode::Char('d') if ctrl && self.query.is_empty() => Step::Quit,
@@ -214,7 +226,7 @@ impl Picker {
             MouseEventKind::Down(MouseButton::Left) => Some(match hot {
                 Some(Hot::Row(i)) => Step::Pick(i),
                 Some(Hot::Target(_, _, Target::Scope(s))) => Step::Set(s),
-                Some(Hot::Target(_, _, Target::Done)) => Step::Done,
+                Some(Hot::Target(_, _, Target::Done(run))) => Step::Done(run),
                 Some(Hot::Target(_, _, Target::Quit)) => Step::Quit,
                 None => Step::Stay,
             }),
@@ -302,10 +314,21 @@ impl Picker {
             let Some((_, at, marks)) = hits.get(self.top + i) else {
                 if i == 0 && hits.is_empty() {
                     let msg = match (entries.is_empty(), self.scope) {
-                        (false, _) => "nothing matches",
-                        (true, Scope::All) => "nothing yet: commands show up here as you run them",
-                        (true, Scope::Here) => "nothing run in this folder yet · Tab for more",
-                        (true, Scope::Session) => "nothing run in this shell yet · Tab for more",
+                        (false, _) => "nothing matches".to_owned(),
+                        (true, Scope::All) => {
+                            let shell = std::env::var("SHELL").unwrap_or_default();
+                            let shell = shell.rsplit('/').next().filter(|s| !s.is_empty());
+                            let shell = shell.unwrap_or("zsh");
+                            format!(
+                                "no history yet · eval \"$(eyo init {shell})\" records each command"
+                            )
+                        }
+                        (true, Scope::Here) => {
+                            "nothing run in this folder yet · Tab for more".into()
+                        }
+                        (true, Scope::Session) => {
+                            "nothing run in this shell yet · Tab for more".into()
+                        }
                     };
                     s += &format!("   {subtle}{msg}{reset}");
                 }
@@ -352,7 +375,8 @@ impl Picker {
         s += "\r\n\x1b[2K";
         let bottom = row0 + 1 + list as u16;
         let parts = [
-            ("⏎ use", Target::Done),
+            ("⏎ run", Target::Done(true)),
+            ("→ edit", Target::Done(false)),
             ("⇥ scope", Target::Scope(self.scope.next())),
             ("esc", Target::Quit),
         ];

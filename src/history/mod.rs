@@ -4,15 +4,16 @@
 //!
 //! The log is `time\tms\texit\tsession\tdir\tcommand` lines, appended with
 //! `O_APPEND` so shells never lose each other's lines. Tabs, newlines and
-//! backslashes in a command are escaped. The shell's own history file is
-//! imported the first time, so the picker is full from the start.
+//! backslashes in a command are escaped. Whatever the shell's own history file
+//! gained since the last look is taken in when the picker opens, so it is full
+//! from the start and has what was typed without the hook.
 
 pub mod pick;
 
 use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::jump::now;
 
@@ -54,9 +55,6 @@ pub fn add(run: &Add) -> io::Result<()> {
         return Ok(());
     }
     let path = log()?;
-    if !path.exists() {
-        import(&path)?;
-    }
     let exit = run.exit.map_or("-".to_owned(), |e| e.to_string());
     let took = run.took.map_or("-".to_owned(), |t| t.to_string());
     let line = format!(
@@ -76,16 +74,19 @@ fn append(path: &std::path::Path, text: &str) -> io::Result<()> {
     OpenOptions::new().create(true).append(true).open(path)?.write_all(text.as_bytes())
 }
 
-/// The log's text, importing the shell's history the first time.
+/// The log's text, after taking in what the shell's history file gained.
 pub fn load() -> io::Result<String> {
     let path = log()?;
-    if !path.exists() {
-        import(&path)?;
-    }
-    match std::fs::read(&path) {
+    let read = || match std::fs::read(&path) {
         Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(e),
+    };
+    let before = read()?;
+    // A history file that can't be read never keeps the picker from opening.
+    match sync(&path, &before) {
+        Ok(true) => read(),
+        _ => Ok(before),
     }
 }
 
@@ -135,7 +136,8 @@ impl Scope {
 
 /// One entry per command, newest first, within `scope`.
 pub fn entries<'a>(runs: &[Run<'a>], scope: Scope, dir: &str, session: &str) -> Vec<Entry<'a>> {
-    let mut index: HashMap<&str, usize> = HashMap::new();
+    // Commands that differ only in spacing are one command.
+    let mut index: HashMap<String, usize> = HashMap::new();
     let mut out: Vec<Entry> = Vec::new();
     for run in runs.iter().rev() {
         let keep = match scope {
@@ -146,10 +148,11 @@ pub fn entries<'a>(runs: &[Run<'a>], scope: Scope, dir: &str, session: &str) -> 
         if !keep {
             continue;
         }
-        match index.get(run.command.as_str()) {
+        let key = run.command.split_whitespace().collect::<Vec<_>>().join(" ");
+        match index.get(&key) {
             Some(&i) => out[i].count += 1,
             None => {
-                index.insert(&run.command, out.len());
+                index.insert(key, out.len());
                 out.push(Entry { last: run.clone(), count: 1 });
             }
         }
@@ -218,39 +221,110 @@ fn score_chars(query: &[String], text: &[char]) -> Option<(i64, Vec<usize>)> {
     Some((total, marks))
 }
 
-/// The shell's own history, once: zsh, bash or fish, whichever is there.
-fn import(path: &std::path::Path) -> io::Result<()> {
-    let home = std::env::home_dir().unwrap_or_default();
-    let shell = std::env::var("SHELL").unwrap_or_default();
-    let mut files: Vec<PathBuf> = Vec::new();
-    if let Some(f) = std::env::var_os("HISTFILE") {
-        files.push(f.into());
+/// Bring in what the shell's own history file gained since the last look,
+/// so commands typed without the hook (or before it) still show up, as in
+/// fzf's Ctrl+R. A marker notes which file, how far it was read, and the
+/// newest time stamp taken from it.
+fn sync(log: &Path, text: &str) -> io::Result<bool> {
+    let Some(file) = histfile() else { return Ok(false) };
+    let Ok(meta) = std::fs::metadata(&file) else { return Ok(false) };
+    let marker = log.with_file_name("history.synced");
+    let len = meta.len();
+    let (mut from, mut after) = (0, 0);
+    if let Ok(saved) = std::fs::read_to_string(&marker) {
+        let mut f = saved.trim_end().splitn(3, '\t');
+        let (bytes, time, path) = (f.next(), f.next(), f.next());
+        if path == file.to_str() {
+            let bytes: u64 = bytes.and_then(|b| b.parse().ok()).unwrap_or(0);
+            if bytes == len {
+                return Ok(false);
+            }
+            // Grown: read the new tail. Rewritten (shells trim it): read it
+            // all again, keeping what is newer than the last import.
+            if bytes < len {
+                from = bytes;
+            }
+            after = time.and_then(|t| t.parse().ok()).unwrap_or(0);
+        }
     }
-    let fish = std::env::var_os("XDG_DATA_HOME")
-        .map_or_else(|| home.join(".local/share"), PathBuf::from)
-        .join("fish/fish_history");
-    let mut known = vec![home.join(".zsh_history"), home.join(".bash_history"), fish];
-    // The shell in use first.
-    let first = [("zsh", 0), ("bash", 1), ("fish", 2)]
-        .iter()
-        .find(|(name, _)| shell.ends_with(name))
-        .map_or(0, |&(_, i)| i);
-    known.swap(0, first);
-    files.extend(known);
-    let mut text = String::new();
-    for file in files.iter().filter(|f| f.is_file()) {
-        let Ok(bytes) = std::fs::read(file) else { continue };
-        let raw = String::from_utf8_lossy(&bytes);
-        let runs = if file.ends_with("fish_history") { from_fish(&raw) } else { from_sh(&raw) };
-        if runs.is_empty() {
+    let bytes = read_from(&file, from)?;
+    let raw = String::from_utf8_lossy(&bytes);
+    let runs = if file.ends_with("fish_history") { from_fish(&raw) } else { from_sh(&raw) };
+    // What the hook noted already: the same command, started within a few
+    // seconds of the file's stamp.
+    let mut hooked: HashMap<String, Vec<u64>> = HashMap::new();
+    for r in parse(text).into_iter().filter(|r| r.session != "-") {
+        let start = r.time.saturating_sub(r.took.unwrap_or(0) / 1000);
+        hooked.entry(r.command).or_default().push(start);
+    }
+    let mut out = String::new();
+    let mut newest = after;
+    for (time, command) in runs {
+        newest = newest.max(time);
+        if from == 0 && after > 0 && time <= after {
             continue;
         }
-        for (time, command) in runs {
-            text += &format!("{time}\t-\t-\t-\t\t{}\n", escape(&command));
+        let seen = hooked.get(&command).is_some_and(|ts| ts.iter().any(|&t| t.abs_diff(time) <= 5));
+        if !seen {
+            out += &format!("{time}\t-\t-\t-\t\t{}\n", escape(&command));
         }
-        break;
     }
-    append(path, &text)
+    append(log, &out)?;
+    std::fs::write(marker, format!("{len}\t{newest}\t{}\n", file.display()))?;
+    Ok(!out.is_empty())
+}
+
+fn read_from(file: &Path, from: u64) -> io::Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(file)?;
+    f.seek(SeekFrom::Start(from))?;
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// The shell's history file: `$HISTFILE` when the shell passes it (it is
+/// rarely exported), else the newest of the usual places.
+fn histfile() -> Option<PathBuf> {
+    if let Some(f) = std::env::var_os("HISTFILE").map(PathBuf::from).filter(|f| f.is_file()) {
+        return Some(f);
+    }
+    let home = std::env::home_dir()?;
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let data = env("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"));
+    let state = env("XDG_STATE_HOME").unwrap_or_else(|| home.join(".local/state"));
+    let zdot = env("ZDOTDIR").unwrap_or_else(|| home.clone());
+    let shell = std::env::var("SHELL").unwrap_or_default();
+    let zsh = [
+        zdot.join(".zsh_history"),
+        zdot.join(".zhistory"),
+        home.join(".zsh_history"),
+        home.join(".zhistory"),
+        home.join(".histfile"),
+        data.join("zsh/history"),
+        data.join("zsh/zsh_history"),
+        state.join("zsh/history"),
+        home.join(".config/zsh/.zsh_history"),
+        home.join(".cache/zsh/history"),
+    ];
+    let bash = [home.join(".bash_history"), data.join("bash/history"), state.join("bash/history")];
+    let fish = [data.join("fish/fish_history")];
+    let groups: [&[PathBuf]; 3] = if shell.ends_with("bash") {
+        [&bash, &zsh, &fish]
+    } else if shell.ends_with("fish") {
+        [&fish, &zsh, &bash]
+    } else {
+        [&zsh, &bash, &fish]
+    };
+    // The shell in use first; within it, the file written last.
+    groups.into_iter().find_map(|files| {
+        files
+            .iter()
+            .filter_map(|f| Some((std::fs::metadata(f).ok()?.modified().ok()?, f)))
+            .filter(|(_, f)| f.is_file())
+            .max_by_key(|(t, _)| *t)
+            .map(|(_, f)| f.clone())
+    })
 }
 
 /// zsh's `: 1700000000:0;command` (extended) or plain lines, as bash writes;

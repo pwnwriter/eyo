@@ -220,6 +220,10 @@ pub struct History {
     /// This shell, for the Session scope (set by `eyo init`).
     #[arg(long, hide = true, default_value = "")]
     pub session: String,
+
+    /// For the shell widget: say `run` or `edit` on the line before the command.
+    #[arg(long, hide = true)]
+    pub widget: bool,
 }
 
 #[derive(Debug, Subcommand)]

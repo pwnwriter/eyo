@@ -119,8 +119,11 @@ _eyo_history() {
 }
 _eyo_history_widget() {
   local pick
-  pick="$(command eyo history --session $_eyo_session --query "$BUFFER" </dev/tty)"
-  if [[ -n $pick ]]; then BUFFER=$pick; CURSOR=$#BUFFER; fi
+  pick="$(HISTFILE=$HISTFILE command eyo history --widget --session $_eyo_session --query "$BUFFER" </dev/tty)"
+  if [[ -n $pick ]]; then
+    BUFFER=${pick#*$'\n'}; CURSOR=$#BUFFER
+    [[ ${pick%%$'\n'*} == run ]] && { zle reset-prompt; zle accept-line; return; }
+  fi
   zle reset-prompt
 }
 typeset -ag preexec_functions precmd_functions
@@ -148,8 +151,9 @@ _eyo_history() {
 }
 _eyo_history_widget() {
   local pick
-  pick="$(command eyo history --session $_eyo_session --query "$READLINE_LINE" </dev/tty)"
-  if [[ -n $pick ]]; then READLINE_LINE=$pick; READLINE_POINT=${#pick}; fi
+  pick="$(HISTFILE=$HISTFILE command eyo history --widget --session $_eyo_session --query "$READLINE_LINE" </dev/tty)"
+  # bash can't press Enter from a widget, so both put it on the line.
+  if [[ -n $pick ]]; then READLINE_LINE=${pick#*$'\n'}; READLINE_POINT=${#READLINE_LINE}; fi
 }
 [[ ";${PROMPT_COMMAND[*]:-};" == *";_eyo_history;"* ]] || PROMPT_COMMAND="_eyo_history${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
 bind -x '"\C-r": _eyo_history_widget' 2>/dev/null
@@ -163,9 +167,14 @@ function __eyo_history --on-event fish_postexec
     command eyo history add --exit $s --took $CMD_DURATION --session $_eyo_session --dir $PWD -- $argv[1]
 end
 function __eyo_history_widget
-    set -l pick (command eyo history --session $_eyo_session --query (commandline) </dev/tty | string collect)
-    test -n "$pick"; and commandline -r -- $pick
-    commandline -f repaint
+    set -l pick (command eyo history --widget --session $_eyo_session --query (commandline) </dev/tty)
+    if test (count $pick) -ge 2
+        commandline -r -- (string join \n -- $pick[2..])
+        commandline -f repaint
+        test "$pick[1]" = run; and commandline -f execute
+    else
+        commandline -f repaint
+    end
 end
 bind \cr __eyo_history_widget
 bind -M insert \cr __eyo_history_widget 2>/dev/null

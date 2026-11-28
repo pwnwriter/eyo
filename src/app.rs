@@ -167,6 +167,16 @@ fn jump(j: &Jump, tty: bool) -> io::Result<bool> {
         theme::init(theme::mode_from_env().unwrap_or(Mode::Dark), None);
         let Some(path) = jump::pick::run(&dirs, &j.keywords, now)? else { return Ok(false) };
         writeln!(stdout, "{path}")?;
+        // Not under `zi`: a program can't move its shell, so say what can.
+        if stdout.is_terminal() {
+            let shell = std::env::var("SHELL").unwrap_or_default();
+            let shell = shell.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("zsh");
+            eprintln!(
+                "{}to go there, use zi: eval \"$(eyo init {shell})\" sets it up{}",
+                ansi::subtle(),
+                ansi::RESET
+            );
+        }
         return Ok(true);
     }
     let hits = jump::matches(&dirs, &j.keywords, now);
@@ -314,10 +324,14 @@ fn history(h: &History, tty: bool) -> io::Result<bool> {
     let pick = !h.list && !h.json && io::stdin().is_terminal() && term::tty_available();
     if pick {
         theme::init(theme::mode_from_env().unwrap_or(Mode::Dark), None);
-        let Some(command) = history::pick::run(&runs, &h.query, &h.session)? else {
+        let Some((command, run)) = history::pick::run(&runs, &h.query, &h.session)? else {
             return Ok(false);
         };
-        writeln!(io::stdout().lock(), "{command}")?;
+        let mut out = io::stdout().lock();
+        if h.widget {
+            writeln!(out, "{}", if run { "run" } else { "edit" })?;
+        }
+        writeln!(out, "{command}")?;
         return Ok(true);
     }
     let words: Vec<String> = h.query.split_whitespace().map(str::to_owned).collect();

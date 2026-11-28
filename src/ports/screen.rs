@@ -183,7 +183,8 @@ pub fn run(only: &[u16], ctx: &Ctx) -> io::Result<()> {
     loop {
         if draw {
             frame.clear();
-            app.draw(&mut frame, Geometry::detect())?;
+            let geo = Geometry::detect();
+            app.draw(&mut frame, Geometry { rows: geo.rows.saturating_sub(2), ..geo })?;
             screen.out.write_all(&frame)?;
             screen.out.flush()?;
         }
@@ -197,7 +198,14 @@ pub fn run(only: &[u16], ctx: &Ctx) -> io::Result<()> {
             // A moving pointer only redraws when it crosses a button.
             let mut idle = true;
             while input.poll(Duration::ZERO)? {
-                let event = input.read()?;
+                let event = match input.read()? {
+                    // Rows count from under the blank first row.
+                    Input::Event(Event::Mouse(mut m)) => {
+                        m.row = m.row.checked_sub(1).unwrap_or(u16::MAX);
+                        Input::Event(Event::Mouse(m))
+                    }
+                    other => other,
+                };
                 if let Input::Event(Event::Mouse(m)) = &event {
                     let crossed = app.point(m.row, m.column);
                     if m.kind == MouseEventKind::Moved {
@@ -678,13 +686,15 @@ fn haystack(watch: &Watch, p: &Port) -> String {
 
 // ---------------------------------------------------------------- drawing
 
+/// Draws one row down: Ghostty and Rex paint the edge rows' background out
+/// into the window padding, so the first and last rows stay blank.
 struct Pen<'a> {
     out: &'a mut Vec<u8>,
 }
 
 impl Pen<'_> {
     fn at(&mut self, row: u16, col: u16, text: &str) -> io::Result<()> {
-        write!(self.out, "\x1b[{};{}H{text}", row + 1, col + 1)
+        write!(self.out, "\x1b[{};{}H{text}", row + 2, col + 1)
     }
 
     /// A rounded box with a title in its top edge, like btop's.
