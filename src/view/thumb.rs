@@ -55,6 +55,11 @@ impl Thumbs {
         self.with_source(px, |src| kitty::place(out, src, cols, rows))
     }
 
+    /// Send pixels under `id` without showing them yet.
+    pub fn upload(&self, out: &mut impl Write, id: u32, px: &Pixels) -> io::Result<()> {
+        self.with_source(px, |src| kitty::upload(out, id, src))
+    }
+
     /// Like `place`, under `id` so it can be removed alone.
     pub fn show(
         &self,

@@ -155,6 +155,30 @@ pub mod ansi {
         bg(blend(background().unwrap_or(fallback), [r, g, b], 0.22))
     }
 
+    /// The background tinted `amount` of the way towards `color`: a row
+    /// that glows when it appears and fades back.
+    pub fn tint(color: u32, amount: f32) -> String {
+        bg(blend(base(), rgb(color), amount.clamp(0.0, 1.0)))
+    }
+
+    /// Text colour `t` of the way from `from` to `to`.
+    pub fn fade(from: u32, to: u32, t: f32) -> String {
+        let [r, g, b] = blend(rgb(from), rgb(to), t.clamp(0.0, 1.0));
+        format!("\x1b[38;2;{r};{g};{b}m")
+    }
+
+    fn rgb(hex: u32) -> [u8; 3] {
+        let [_, r, g, b] = hex.to_be_bytes();
+        [r, g, b]
+    }
+
+    fn base() -> [u8; 3] {
+        background().unwrap_or(match get().mode {
+            Mode::Dark => [0x1d, 0x1f, 0x27],
+            Mode::Light => [0xff; 3],
+        })
+    }
+
     fn background() -> Option<[u8; 3]> {
         *super::BACKGROUND.get()?
     }

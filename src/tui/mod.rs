@@ -3,6 +3,7 @@ mod dnd;
 mod draw;
 mod images;
 mod keys;
+mod motion;
 pub(crate) mod ops;
 mod preview;
 mod state;
@@ -53,6 +54,9 @@ pub struct Ui {
     selecting: bool,
     /// The parent folder's listing for the Columns view.
     parent: Option<(PathBuf, bool, Vec<Entry>)>,
+    motion: motion::Motion,
+    /// How pictures reach the terminal, for the full-screen viewer.
+    medium: crate::view::Medium,
 }
 
 /// What a toolbar or action-bar button does.
@@ -282,6 +286,8 @@ pub fn run(
         tab_row: 1,
         selecting: false,
         parent: None,
+        motion: motion::Motion::default(),
+        medium: ctx.thumbs.medium,
     };
     let mut input = Reader::new();
     ui.interact(&mut screen, true)?;
@@ -357,6 +363,10 @@ pub fn run(
                 let opened = ui.opened(tabs.current());
                 let moved = ui.flush_dnd(tabs.current(), &mut screen)?;
                 if ui.previews.collect() | images | opened | moved {
+                    break;
+                }
+                // Something on screen is still moving.
+                if ui.motion.busy() {
                     break;
                 }
             }
@@ -533,6 +543,16 @@ fn activate(state: &mut State, ui: &mut Ui, screen: &mut Screen) -> io::Result<(
     } else if matches!(entry.kind(), Kind::Code | Kind::Prose | Kind::Empty) {
         ui.interact(screen, false)?;
         crate::viewer::run(screen, std::slice::from_ref(&entry))?;
+        ui.interact(screen, true)?;
+        return refresh(state, ui, screen);
+    } else if crate::media::shows(&entry, ui.medium) {
+        // Pictures and PDFs open full screen right here; ←/→ walks the others.
+        let all: Vec<Entry> =
+            state.entries().filter(|e| crate::media::shows(e, ui.medium)).cloned().collect();
+        let start = all.iter().position(|e| e.path == entry.path).unwrap_or(0);
+        ui.interact(screen, false)?;
+        ui.images.hide(&mut screen.out)?;
+        crate::media::run(screen, &all, start, ui.medium)?;
         ui.interact(screen, true)?;
         return refresh(state, ui, screen);
     } else {
@@ -838,6 +858,8 @@ mod tests {
             tab_row: 1,
             selecting: false,
             parent: None,
+            motion: motion::Motion::default(),
+            medium: crate::view::Medium::Off,
             per_row: 4,
             layout,
             crumbs: vec![(1, 2, PathBuf::from("/home")), (5, 9, PathBuf::from("/home/me"))],

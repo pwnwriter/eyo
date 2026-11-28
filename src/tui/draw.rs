@@ -63,6 +63,7 @@ pub fn frame<'s>(
         tab_bar(out, tabs, ui, w)?;
     }
     let state = tabs.current();
+    ui.motion.observe(state);
     toolbar(out, state, ui, w)?;
     match state.pane {
         Pane::Icons => grid(out, state, ui, ctx, scope, top, body, &mut placements)?,
@@ -312,10 +313,27 @@ fn entry_row<'s>(
     right: &str,
     placements: &mut Vec<Placement>,
 ) -> io::Result<()> {
+    // A folder just opened shows its rows one after another.
+    if !ui.motion.cascade.shows(i.saturating_sub(state.scroll)) {
+        return Ok(());
+    }
     // A folder under a drag that would receive the drop lights up.
     let target = ui.dnd.hover.as_ref() == Some(&entry.path);
     let selection = ansi::selection();
-    let bg = if i == state.cursor || target { selection.as_str() } else { bg };
+    let t = crate::ui::theme::get();
+    let (born, trail) = (ui.motion.glow(&entry.path), ui.motion.trail.glow(i));
+    let glow;
+    let bg = if i == state.cursor || target {
+        selection.as_str()
+    } else if born > 0.0 {
+        glow = ansi::tint(t.green, 0.40 * born);
+        glow.as_str()
+    } else if trail > 0.0 {
+        glow = ansi::tint(t.blue, 0.22 * trail);
+        glow.as_str()
+    } else {
+        bg
+    };
     let mark = if target {
         format!("{}{}⇣", ansi::BOLD, ansi::accent())
     } else if state.marked.contains(&entry.path) {
@@ -831,7 +849,7 @@ fn bottom(out: &mut impl Write, state: &State, ui: &mut Ui, w: u16, h: u16) -> i
         None => {}
     }
     if let Some(message) = &state.message {
-        return write!(out, "{accent}{message}{reset}");
+        return write!(out, "{accent}{}{reset}", ui.motion.message(message));
     }
     if ui.selecting || !state.marked.is_empty() {
         return actions(out, state, ui, w, h);

@@ -1,6 +1,7 @@
 //! `eyo ports`: what is listening on which port, which program and folder it
 //! belongs to, and a way to stop it.
 
+mod anim;
 mod screen;
 pub mod sys;
 
@@ -235,6 +236,19 @@ pub fn signal(pid: u32, sig: Sig) -> Result<(), String> {
         rustix::io::Errno::SRCH => "it has already exited".to_owned(),
         e => e.to_string(),
     })
+}
+
+/// Still running: a zombie waiting for its parent counts as gone, since it
+/// has already let go of its ports.
+pub fn alive(pid: u32) -> bool {
+    let Some(target) = i32::try_from(pid).ok().and_then(Pid::from_raw) else { return false };
+    match rustix::process::test_kill_process(target) {
+        Ok(()) | Err(rustix::io::Errno::PERM) => {}
+        Err(_) => return false,
+    }
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let state = stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().next());
+    state != Some("Z")
 }
 
 /// "2h 13m", "45s".

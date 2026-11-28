@@ -12,8 +12,8 @@ use crate::fs::Entry;
 use crate::fs::git::{self, Mark};
 use crate::render::highlight::Highlighter;
 use crate::term::{Geometry, Screen};
-use crate::ui::fmt;
 use crate::ui::theme::{self, ansi};
+use crate::ui::{fmt, motion};
 use crate::view::summary;
 
 const PAD_X: u16 = 4;
@@ -35,6 +35,10 @@ pub fn run(screen: &mut Screen, entries: &[Entry]) -> io::Result<()> {
         let geo = Geometry::detect();
         view.draw(&mut screen.out, &mut doc, geo, (index, entries.len()))?;
         screen.out.flush()?;
+        // A scroll still gliding draws again soon.
+        if view.gliding() && !event::poll(motion::FRAME)? {
+            continue;
+        }
         // Dragging past the top or bottom keeps scrolling while the mouse rests there.
         if let Some(edge) = view.drag.filter(|&e| e != 0)
             && !event::poll(Duration::from_millis(35))?
@@ -177,6 +181,11 @@ struct View {
     plain: bool,
     /// Footer buttons from the last frame: (row, from, to, what).
     taps: Vec<(u16, u16, u16, Tap)>,
+    /// The scroll position on screen, gliding towards `scroll`.
+    glide: Option<f32>,
+    drawn: Option<std::time::Instant>,
+    /// While drawing: the real scroll, put back afterwards.
+    target: Option<usize>,
 }
 
 /// A footer button.
@@ -408,6 +417,48 @@ impl View {
         out: &mut impl Write,
         doc: &mut Doc,
         geo: Geometry,
+        files: (usize, usize),
+    ) -> io::Result<()> {
+        let result = self.paint(out, doc, geo, files);
+        if let Some(target) = self.target.take() {
+            self.scroll = target;
+        }
+        result
+    }
+
+    /// Still on its way to where it was scrolled.
+    fn gliding(&self) -> bool {
+        self.glide.is_some_and(|g| (g - self.scroll as f32).abs() >= 0.5)
+    }
+
+    /// Where to draw from this frame: a jump glides there instead of
+    /// cutting, and a far one starts two screens short.
+    fn glided(&mut self, target: usize, height: usize) -> usize {
+        let now = std::time::Instant::now();
+        let dt = self.drawn.map_or(motion::FRAME, |d| (now - d).min(motion::FRAME * 2));
+        self.drawn = Some(now);
+        let goal = target as f32;
+        let mut at = match self.glide {
+            Some(g) if motion::enabled() => g,
+            _ => goal,
+        };
+        let far = height as f32 * 2.0;
+        if (goal - at).abs() > far {
+            at = goal - far.copysign(goal - at);
+        }
+        at += (goal - at) * motion::glide(dt, 16.0);
+        if (goal - at).abs() < 0.5 {
+            at = goal;
+        }
+        self.glide = Some(at);
+        at.round() as usize
+    }
+
+    fn paint(
+        &mut self,
+        out: &mut impl Write,
+        doc: &mut Doc,
+        geo: Geometry,
         (index, files): (usize, usize),
     ) -> io::Result<()> {
         let (w, h) = (geo.cols, geo.rows);
@@ -421,6 +472,11 @@ impl View {
         let total = doc.rows.rows.len();
         if doc.complete() {
             self.scroll = self.scroll.min(total.saturating_sub(height));
+        }
+        if self.scroll != usize::MAX {
+            let target = self.scroll;
+            self.scroll = self.glided(target, height);
+            self.target = Some(target);
         }
 
         let t = theme::get();

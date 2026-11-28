@@ -16,6 +16,9 @@ pub fn print(init: &Init) -> io::Result<()> {
         }
     }
     let mut out = hook(init.shell, !init.no_env).to_owned();
+    if !init.no_history {
+        out += history(init.shell);
+    }
     if let Some(cmd) = &cmd {
         out += &jump(init.shell).replace("{cmd}", cmd);
     }
@@ -91,6 +94,81 @@ end
             r#"function __eyo_hook --on-variable PWD
     command eyo jump add -- $PWD
 end
+"#
+        }
+    }
+}
+
+/// Record each command with where it ran, its status and how long it took,
+/// and put the picker on Ctrl+R. Printed after the hook, so it runs first on
+/// each prompt and sees the command's own exit status.
+fn history(shell: Shell) -> &'static str {
+    match shell {
+        Shell::Zsh => {
+            r#"zmodload zsh/datetime 2>/dev/null
+_eyo_session=$$$RANDOM
+_eyo_preexec() { _eyo_cmd=$1; _eyo_dir=$PWD; _eyo_start=$EPOCHREALTIME; }
+_eyo_history() {
+  local s=$?
+  if [[ -n ${_eyo_cmd-} ]]; then
+    local took=$(( (EPOCHREALTIME - _eyo_start) * 1000 ))
+    command eyo history add --exit $s --took ${took%.*} --session $_eyo_session --dir "$_eyo_dir" -- "$_eyo_cmd"
+    _eyo_cmd=
+  fi
+  return $s
+}
+_eyo_history_widget() {
+  local pick
+  pick="$(command eyo history --session $_eyo_session --query "$BUFFER" </dev/tty)"
+  if [[ -n $pick ]]; then BUFFER=$pick; CURSOR=$#BUFFER; fi
+  zle reset-prompt
+}
+typeset -ag preexec_functions precmd_functions
+(( ${preexec_functions[(I)_eyo_preexec]} )) || preexec_functions+=(_eyo_preexec)
+(( ${precmd_functions[(I)_eyo_history]} )) || precmd_functions=(_eyo_history $precmd_functions)
+zle -N _eyo_history_widget
+bindkey -M emacs '^R' _eyo_history_widget
+bindkey -M viins '^R' _eyo_history_widget
+bindkey -M vicmd '^R' _eyo_history_widget
+"#
+        }
+        Shell::Bash => {
+            r#"_eyo_session=$$$RANDOM
+_eyo_seen=
+_eyo_history() {
+  local s=$? line
+  line=$(HISTTIMEFORMAT= builtin history 1)
+  if [[ $line =~ ^[[:space:]]*([0-9]+)[*[:space:]]+(.*)$ ]]; then
+    if [[ -n $_eyo_seen && ${BASH_REMATCH[1]} != "$_eyo_seen" ]]; then
+      command eyo history add --exit $s --session $_eyo_session --dir "$PWD" -- "${BASH_REMATCH[2]}"
+    fi
+    _eyo_seen=${BASH_REMATCH[1]}
+  fi
+  return $s
+}
+_eyo_history_widget() {
+  local pick
+  pick="$(command eyo history --session $_eyo_session --query "$READLINE_LINE" </dev/tty)"
+  if [[ -n $pick ]]; then READLINE_LINE=$pick; READLINE_POINT=${#pick}; fi
+}
+[[ ";${PROMPT_COMMAND[*]:-};" == *";_eyo_history;"* ]] || PROMPT_COMMAND="_eyo_history${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+bind -x '"\C-r": _eyo_history_widget' 2>/dev/null
+"#
+        }
+        Shell::Fish => {
+            r#"set -g _eyo_session $fish_pid(random)
+function __eyo_history --on-event fish_postexec
+    set -l s $status
+    test -n "$argv[1]"; or return
+    command eyo history add --exit $s --took $CMD_DURATION --session $_eyo_session --dir $PWD -- $argv[1]
+end
+function __eyo_history_widget
+    set -l pick (command eyo history --session $_eyo_session --query (commandline) </dev/tty | string collect)
+    test -n "$pick"; and commandline -r -- $pick
+    commandline -f repaint
+end
+bind \cr __eyo_history_widget
+bind -M insert \cr __eyo_history_widget 2>/dev/null
 "#
         }
     }

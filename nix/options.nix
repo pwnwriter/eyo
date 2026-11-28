@@ -38,6 +38,16 @@ in
       '';
     };
 
+    history = mkOption {
+      type = types.bool;
+      default = true;
+      description = ''
+        Record each command with where it ran, whether it worked and how long
+        it took, and put eyo's history picker on Ctrl+R (in place of fzf's;
+        whichever loads last owns the key).
+      '';
+    };
+
     cdFunction = mkOption {
       type = types.nullOr types.str;
       default = "l";
@@ -64,6 +74,7 @@ in
           (if cfg.cdFunction == null then "none" else cfg.cdFunction)
         ]
         ++ lib.optional (!cfg.envHook) "--no-env"
+        ++ lib.optional (!cfg.history) "--no-history"
       );
       eyo = lib.getExe cfg.package;
     in

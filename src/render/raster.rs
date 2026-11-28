@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use anyhow::{Context, Result, bail};
 use fast_image_resize::images::Image as FirImage;
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
-use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
+use image::{DynamicImage, ImageDecoder, ImageEncoder as _, ImageReader, Limits};
 use tiny_skia::{IntSize, Pixmap, PixmapPaint, Rect, Transform};
 
 use super::draw;
@@ -207,5 +207,144 @@ fn premultiply(rgba: &mut [u8]) {
                 *c = ((u16::from(*c) * a + 127) / 255) as u8;
             }
         }
+    }
+}
+
+/// A picture shrunk to fit `max_w`×`max_h` (never enlarged), straight to a
+/// PNG with no frame or shadow: what a full-screen view needs, fast.
+pub fn fitted(path: &Path, max_w: u32, max_h: u32) -> Result<(Vec<u8>, (u32, u32))> {
+    let img = decode(ImageReader::open(path)?.with_guessed_format()?)?;
+    let (sw, sh) = (img.width(), img.height());
+    if sw == 0 || sh == 0 {
+        bail!("empty image");
+    }
+    let scale = (max_w as f32 / sw as f32).min(max_h as f32 / sh as f32).min(1.0);
+    let (w, h) =
+        (((sw as f32 * scale).round() as u32).max(1), ((sh as f32 * scale).round() as u32).max(1));
+    let (src, pixel, color) = match img {
+        DynamicImage::ImageRgb8(_) => (img, PixelType::U8x3, image::ExtendedColorType::Rgb8),
+        DynamicImage::ImageRgba8(_) => (img, PixelType::U8x4, image::ExtendedColorType::Rgba8),
+        other if other.color().has_alpha() => {
+            (other.into_rgba8().into(), PixelType::U8x4, image::ExtendedColorType::Rgba8)
+        }
+        other => (other.into_rgb8().into(), PixelType::U8x3, image::ExtendedColorType::Rgb8),
+    };
+    let pixels = if (w, h) == (sw, sh) {
+        src.into_bytes()
+    } else {
+        let mut dst = FirImage::new(w, h, pixel);
+        let options = ResizeOptions::new()
+            .resize_alg(ResizeAlg::Convolution(FilterType::CatmullRom))
+            .use_alpha(true);
+        Resizer::new().resize(&src, &mut dst, &options)?;
+        dst.into_vec()
+    };
+    let mut png = Vec::with_capacity(pixels.len() / 3);
+    image::codecs::png::PngEncoder::new_with_quality(
+        &mut png,
+        image::codecs::png::CompressionType::Fast,
+        image::codecs::png::FilterType::NoFilter,
+    )
+    .write_image(&pixels, w, h, color)?;
+    Ok((png, (w, h)))
+}
+
+/// The small preview a camera or phone tucks into a JPEG's EXIF block,
+/// turned the way the photo is, as a PNG with its size: shown blown up for
+/// the moment the photo itself takes to decode.
+pub fn exif_preview(path: &Path) -> Option<(Vec<u8>, (u32, u32))> {
+    use std::io::Read as _;
+    let mut head = Vec::with_capacity(128 << 10);
+    std::fs::File::open(path).ok()?.take(128 << 10).read_to_end(&mut head).ok()?;
+    let jpeg = exif_thumbnail(&head)?;
+    let mut thumb = image::load_from_memory(&jpeg).ok()?;
+    let orientation = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    if let Ok(mut decoder) = orientation.into_decoder()
+        && let Ok(o) = decoder.orientation()
+    {
+        thumb.apply_orientation(o);
+    }
+    let (w, h) = (thumb.width(), thumb.height());
+    let mut png = Vec::new();
+    thumb.to_rgb8().write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+    Some((png, (w, h)))
+}
+
+/// IFD1's JPEGInterchangeFormat in the APP1 Exif segment.
+fn exif_thumbnail(b: &[u8]) -> Option<Vec<u8>> {
+    if !b.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    let mut i = 2;
+    while i + 4 <= b.len() && b[i] == 0xFF {
+        let marker = b[i + 1];
+        let len = usize::from(u16::from_be_bytes([b[i + 2], b[i + 3]]));
+        if marker == 0xE1 && b.get(i + 4..i + 10) == Some(b"Exif\0\0") {
+            return tiff_thumbnail(b.get(i + 10..i + 2 + len)?);
+        }
+        if marker == 0xDA {
+            break;
+        }
+        i += 2 + len;
+    }
+    None
+}
+
+fn tiff_thumbnail(t: &[u8]) -> Option<Vec<u8>> {
+    let le = match t.get(..2)? {
+        b"II" => true,
+        b"MM" => false,
+        _ => return None,
+    };
+    let u16_at = |o: usize| {
+        let s: [u8; 2] = t.get(o..o + 2)?.try_into().ok()?;
+        Some(usize::from(if le { u16::from_le_bytes(s) } else { u16::from_be_bytes(s) }))
+    };
+    let u32_at = |o: usize| {
+        let s: [u8; 4] = t.get(o..o + 4)?.try_into().ok()?;
+        Some((if le { u32::from_le_bytes(s) } else { u32::from_be_bytes(s) }) as usize)
+    };
+    let ifd0 = u32_at(4)?;
+    let ifd1 = u32_at(ifd0 + 2 + 12 * u16_at(ifd0)?)?;
+    if ifd1 == 0 {
+        return None;
+    }
+    let (mut at, mut len) = (None, None);
+    for k in 0..u16_at(ifd1)?.min(64) {
+        let e = ifd1 + 2 + 12 * k;
+        match u16_at(e)? {
+            0x0201 => at = u32_at(e + 8),
+            0x0202 => len = u32_at(e + 8),
+            _ => {}
+        }
+    }
+    let jpeg = t.get(at?..at? + len?)?;
+    jpeg.starts_with(&[0xFF, 0xD8]).then(|| jpeg.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn finds_the_exif_thumbnail() {
+        // SOI, then APP1 holding a little-endian TIFF: IFD0 with no entries,
+        // IFD1 pointing at a fake 4-byte JPEG.
+        let mut tiff = b"II*\0".to_vec();
+        tiff.extend(8u32.to_le_bytes()); // IFD0 at 8
+        tiff.extend(0u16.to_le_bytes()); // no entries
+        tiff.extend(14u32.to_le_bytes()); // IFD1 at 14
+        tiff.extend(2u16.to_le_bytes());
+        tiff.extend([0x01, 0x02, 4, 0, 1, 0, 0, 0]);
+        tiff.extend(44u32.to_le_bytes()); // thumbnail at 44
+        tiff.extend([0x02, 0x02, 4, 0, 1, 0, 0, 0]);
+        tiff.extend(4u32.to_le_bytes());
+        tiff.extend(0u32.to_le_bytes()); // no IFD2
+        tiff.resize(44, 0);
+        tiff.extend([0xFF, 0xD8, 0xFF, 0xD9]);
+        let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE1];
+        jpeg.extend(u16::try_from(tiff.len() + 8).unwrap().to_be_bytes());
+        jpeg.extend(b"Exif\0\0");
+        jpeg.extend(&tiff);
+        assert_eq!(super::exif_thumbnail(&jpeg), Some(vec![0xFF, 0xD8, 0xFF, 0xD9]));
+        assert_eq!(super::exif_thumbnail(b"\x89PNG"), None);
     }
 }

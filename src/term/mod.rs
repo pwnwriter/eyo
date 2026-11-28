@@ -59,3 +59,8 @@ impl Geometry {
 fn tty() -> Option<File> {
     OpenOptions::new().read(true).write(true).open("/dev/tty").ok()
 }
+
+/// Whether there is a terminal to draw on, even with stdout captured.
+pub fn tty_available() -> bool {
+    tty().is_some()
+}

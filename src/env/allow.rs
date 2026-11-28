@@ -41,14 +41,13 @@ fn hash(rc: &Path) -> io::Result<String> {
     }))
 }
 
-/// Ours first (where approvals are written), then the old and direnv's.
+/// Ours first (where approvals are written), then direnv's.
 fn dirs() -> Vec<PathBuf> {
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| std::env::home_dir().map(|h| h.join(".local/share")));
     let ours = crate::fs::data_dir().map(|d| d.join("allow"));
-    // `lx/allow`: approvals from before the rename to eyo.
-    let others = data.into_iter().flat_map(|d| [d.join("lx/allow"), d.join("direnv/allow")]);
+    let others = data.into_iter().map(|d| d.join("direnv/allow"));
     ours.into_iter().chain(others).collect()
 }

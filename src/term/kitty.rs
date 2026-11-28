@@ -83,3 +83,49 @@ pub fn temp_path(tag: &str) -> PathBuf {
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
     TEMP_DIR.join(format!("eyo-tty-graphics-protocol-{}-{tag}-{n}.png", std::process::id()))
 }
+
+/// Send pixels under `id` without showing them; `put` places them later.
+pub fn upload(out: &mut impl Write, id: u32, src: Source) -> io::Result<()> {
+    send(out, &format!("a=t,f=100,i={id},q=2"), src)
+}
+
+/// Show image `id` at the cursor, replacing where it was shown before:
+/// `crop` is the part to show in pixels (x, y, w, h), drawn at its own size
+/// unless `cells` scales it into that many columns and rows.
+pub fn put(
+    out: &mut impl Write,
+    id: u32,
+    crop: Option<(u32, u32, u32, u32)>,
+    cells: Option<(u16, u16)>,
+) -> io::Result<()> {
+    write!(out, "\x1b_Ga=p,i={id},p=1")?;
+    if let Some((x, y, w, h)) = crop {
+        write!(out, ",x={x},y={y},w={},h={}", w.max(1), h.max(1))?;
+    }
+    if let Some((c, r)) = cells {
+        write!(out, ",c={c},r={r}")?;
+    }
+    // No C=1: kitty drops a placement that has it inside a synchronized
+    // update on the alternate screen. Callers move the cursor themselves.
+    out.write_all(b",q=2\x1b\\")
+}
+
+/// Take image `id` off the screen, keeping its pixels.
+pub fn unplace(out: &mut impl Write, id: u32) -> io::Result<()> {
+    write!(out, "\x1b_Ga=d,d=i,i={id},q=2\x1b\\")
+}
+
+/// Show image `id` at the cursor, nudged `offset` pixels into the cell and
+/// scaled into `cells` if given; replaces where it was shown before.
+pub fn put_at(
+    out: &mut impl Write,
+    id: u32,
+    (x, y): (u32, u32),
+    cells: Option<(u16, u16)>,
+) -> io::Result<()> {
+    write!(out, "\x1b_Ga=p,i={id},p=1,X={x},Y={y}")?;
+    if let Some((c, r)) = cells {
+        write!(out, ",c={c},r={r}")?;
+    }
+    out.write_all(b",q=2\x1b\\")
+}

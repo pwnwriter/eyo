@@ -2,7 +2,10 @@ use std::io::{self, BufWriter, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::cli::{Cli, Command, Display, Env, Jump, JumpCommand, Ports, ThemeArg, Transfer, When};
+use crate::cli::{
+    Cli, Command, Display, Env, History, HistoryCommand, Jump, JumpCommand, Ports, ThemeArg,
+    Transfer, When,
+};
 use crate::fs::{self, Cache, Group};
 use crate::term::{self, Caps, Geometry, Plain};
 use crate::ui::theme::{self, Mode, ansi};
@@ -29,6 +32,7 @@ fn execute(cli: &Cli) -> io::Result<bool> {
         Command::Env(env) => env_command(env).map(|()| true),
         Command::Jump(j) => jump(j, tty),
         Command::Ports(p) => ports(p, display, tty),
+        Command::History(h) => history(h, tty),
         Command::Init(init) => crate::init::print(init).map(|()| true),
         Command::Schema => {
             writeln!(io::stdout().lock(), "{:#}", crate::cli::schema())?;
@@ -296,4 +300,50 @@ fn medium(transfer: Transfer, caps: Caps) -> Medium {
         Transfer::Auto if !caps.files => Medium::Direct,
         Transfer::File | Transfer::Auto => Medium::File,
     }
+}
+
+fn history(h: &History, tty: bool) -> io::Result<bool> {
+    use crate::history;
+    if let Some(HistoryCommand::Add { exit, took, session, dir, command }) = &h.command {
+        let command = command.join(" ");
+        let run = history::Add { command: &command, exit: *exit, took: *took, session, dir };
+        return history::add(&run).map(|()| true);
+    }
+    let text = history::load()?;
+    let runs = history::parse(&text);
+    let pick = !h.list && !h.json && io::stdin().is_terminal() && term::tty_available();
+    if pick {
+        theme::init(theme::mode_from_env().unwrap_or(Mode::Dark), None);
+        let Some(command) = history::pick::run(&runs, &h.query, &h.session)? else {
+            return Ok(false);
+        };
+        writeln!(io::stdout().lock(), "{command}")?;
+        return Ok(true);
+    }
+    let words: Vec<String> = h.query.split_whitespace().map(str::to_owned).collect();
+    let entries = history::entries(&runs, history::Scope::All, "", "");
+    let mut out = writer(tty);
+    let mut shown = 0;
+    for e in entries.iter().filter(|e| history::score(&words, &e.last.command).is_some()) {
+        if shown == h.limit {
+            break;
+        }
+        shown += 1;
+        if h.json {
+            let time = (e.last.time > 0)
+                .then(|| i64::try_from(e.last.time).ok())
+                .flatten()
+                .and_then(|s| jiff::Timestamp::from_second(s).ok())
+                .map(|t| t.to_string());
+            let record = serde_json::json!({
+                "command": e.last.command, "exit": e.last.exit, "took_ms": e.last.took,
+                "dir": e.last.dir, "runs": e.count, "time": time,
+            });
+            writeln!(out, "{record}")?;
+        } else {
+            writeln!(out, "{}", e.last.command)?;
+        }
+    }
+    out.flush()?;
+    Ok(shown > 0)
 }

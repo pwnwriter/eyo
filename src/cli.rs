@@ -80,11 +80,15 @@ pub enum Command {
     #[command(args_conflicts_with_subcommands = true)]
     Jump(Jump),
 
+    /// Search your shell history, like fzf's Ctrl+R: where each command ran, if it worked, when.
+    #[command(args_conflicts_with_subcommands = true)]
+    History(History),
+
     /// Load .envrc files on cd, like direnv and nix-direnv.
     #[command(subcommand)]
     Env(Env),
 
-    /// The one line for your shell rc: env loading, jumping and cd-on-exit.
+    /// The one line for your shell rc: env loading, jumping, cd-on-exit and Ctrl+R history.
     Init(Init),
 
     /// Print shell completions.
@@ -193,6 +197,50 @@ pub struct Ports {
 }
 
 #[derive(Debug, Args)]
+pub struct History {
+    #[command(subcommand)]
+    pub command: Option<HistoryCommand>,
+
+    /// Start with this search.
+    #[arg(short, long, default_value = "")]
+    pub query: String,
+
+    /// Print the matches, newest first, instead of picking (the default when piped).
+    #[arg(short, long)]
+    pub list: bool,
+
+    /// One JSON object per command (NDJSON), newest first.
+    #[arg(long, conflicts_with = "list")]
+    pub json: bool,
+
+    /// At most this many with --list or --json.
+    #[arg(short = 'n', long, default_value_t = 100)]
+    pub limit: usize,
+
+    /// This shell, for the Session scope (set by `eyo init`).
+    #[arg(long, hide = true, default_value = "")]
+    pub session: String,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum HistoryCommand {
+    /// Note one command; the shell hook from `eyo init` calls this.
+    Add {
+        #[arg(long, allow_hyphen_values = true)]
+        exit: Option<i32>,
+        /// How long it ran, in milliseconds.
+        #[arg(long)]
+        took: Option<u64>,
+        #[arg(long, default_value = "")]
+        session: String,
+        #[arg(long, default_value = "")]
+        dir: String,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
+}
+
+#[derive(Debug, Args)]
 pub struct Jump {
     #[command(subcommand)]
     pub command: Option<JumpCommand>,
@@ -278,6 +326,10 @@ pub struct Init {
     /// Leave out .envrc loading.
     #[arg(long)]
     pub no_env: bool,
+
+    /// Leave out history: no recording and no Ctrl+R picker.
+    #[arg(long)]
+    pub no_history: bool,
 }
 
 impl Cli {
@@ -388,13 +440,22 @@ pub fn schema() -> Value {
             "rank": "visits, aged",
             "visited": "RFC 3339, UTC",
         },
+        "history_json_fields": {
+            "command": "the command line, newlines kept",
+            "exit": "exit status of its last run (null if unknown, e.g. imported)",
+            "took_ms": "how long its last run took (null if unknown)",
+            "dir": "where it last ran (empty if unknown)",
+            "runs": "how many times it ran",
+            "time": "RFC 3339, UTC, of its last run (null if unknown)",
+        },
         "environment": {
             "EYO_GRAPHICS": "auto | always | never: default for --graphics",
+            "EYO_MOTION": "off turns animations off (rows arriving, trails, glides, glows)",
             "TERM=dumb, CI": "skip the terminal probe; text only",
             "OSC7577_TOKEN": "set by the terminal: eyo open registers how to resume after a restart",
             "EYO_ENV": "set by the shell hook: what .envrc is loaded",
             "EYO_JUMP_EXCLUDE": "colon-separated folders never counted by jump; `dir/*` excludes a subtree (default: $HOME)",
-            "EYO_DATA_DIR": "where the jump database and .envrc approvals live (default: $XDG_DATA_HOME/eyo)",
+            "EYO_DATA_DIR": "where the jump database, history and .envrc approvals live (default: $XDG_DATA_HOME/eyo)",
             "EYO_DND_LOG": "eyo open: append every drag-and-drop message to this file, to debug a terminal",
         },
     })

@@ -35,6 +35,7 @@ eyo du .           # disk usage per entry, largest first
 eyo stats .        # files, lines, blank lines and bytes per language
 eyo ports --json   # what listens on each port: program, pid, folder, branch, memory, url
 eyo ports 3000 --kill  # stop whatever holds :3000 (exit 1 if nothing does)
+eyo history --json -n 20 -q cargo  # recent shell commands: command, exit, took_ms, dir, runs, time
 eyo hex f.bin      # hex dump
 ```
 
@@ -65,6 +66,6 @@ The matches come from the folders the user has `cd`ed into, so this answers "whe
 
 ## Things to avoid
 
-- `eyo open` (the file manager) and `eyo jump -i` are interactive. Don't run them from an agent.
+- `eyo open` (the file manager), `eyo jump -i` and `eyo history` without `--list`/`--json` are interactive. Don't run them from an agent.
 - `eyo look` and the thumbnail grid draw images for people in kitty-graphics terminals. They print nothing useful in a pipe.
 - eyo never waits on the terminal when stdout is a pipe, `TERM=dumb`, `CI` is set or `EYO_GRAPHICS=never`.

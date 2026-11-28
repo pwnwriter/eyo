@@ -17,6 +17,16 @@ pub fn png(entry: &Entry, kind: Kind, w: u32, h: u32) -> Result<Vec<u8>> {
     encode(paint(entry, kind, w, h)?)
 }
 
+/// A picture fitted into `w`×`h` as a PNG, with its size: no frame, no shadow.
+pub fn picture(path: &std::path::Path, w: u32, h: u32) -> Result<(Vec<u8>, (u32, u32))> {
+    raster::fitted(path, w, h)
+}
+
+/// A photo's own small EXIF preview, as a PNG with its size, if it has one.
+pub fn quick_preview(path: &std::path::Path) -> Option<(Vec<u8>, (u32, u32))> {
+    raster::exif_preview(path)
+}
+
 fn paint(entry: &Entry, kind: Kind, w: u32, h: u32) -> Result<Pixmap> {
     let Some(mut canvas) = Pixmap::new(w, h) else { bail!("empty tile") };
     let bounds = Rect::from_xywh(0.0, 0.0, w as f32, h as f32).expect("non-empty tile");
