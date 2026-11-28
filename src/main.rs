@@ -14,6 +14,10 @@ mod ui;
 mod view;
 mod viewer;
 
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> std::process::ExitCode {
     app::run(&clap::Parser::parse())
 }

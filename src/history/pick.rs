@@ -6,19 +6,31 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::time::{Duration, UNIX_EPOCH};
 
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
+    MouseEventKind,
+};
 use crossterm::terminal;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::{Entry, Run, Scope};
+use crate::ui::button::{self, Look};
 use crate::ui::fmt;
 use crate::ui::motion::{self, Cascade, Trail};
 use crate::ui::theme::{self, ansi};
 
 struct Raw;
 
+/// Clicks, the wheel and pointer motion (SGR encoding), so rows light up
+/// under the pointer.
+const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1003h\x1b[?1006h";
+const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1003l\x1b[?1000l";
+
 impl Drop for Raw {
     fn drop(&mut self) {
+        if let Ok(mut tty) = OpenOptions::new().write(true).open("/dev/tty") {
+            let _ = tty.write_all(MOUSE_OFF.as_bytes());
+        }
         let _ = terminal::disable_raw_mode();
     }
 }
@@ -36,7 +48,10 @@ pub fn run(runs: &[Run], query: &str, session: &str) -> io::Result<Option<String
     // Below the prompt line, which the shell redraws afterwards.
     let height =
         (usize::from(rows) * 3 / 5).clamp(6, 24).min(usize::from(rows).saturating_sub(1)).max(3);
-    write!(tty, "\r\n{}\x1b[{}A\r", "\n".repeat(height - 1), height - 1)?;
+    write!(tty, "\r\n{}\x1b[{}A\r{MOUSE_ON}", "\n".repeat(height - 1), height - 1)?;
+    tty.flush()?;
+    // Clicks arrive in screen rows; the search line is on this one.
+    let first_row = crate::term::cursor_row(&mut tty).unwrap_or(0);
 
     let mut p = Picker {
         query: query.trim().to_owned(),
@@ -46,6 +61,10 @@ pub fn run(runs: &[Run], query: &str, session: &str) -> io::Result<Option<String
         trail: Trail::default(),
         cascade: Cascade::default(),
         now: crate::jump::now(),
+        first_row,
+        hover: None,
+        targets: Vec::new(),
+        rows: 0,
     };
     p.cascade.start();
     let mut entries = super::entries(runs, p.scope, &dir, session);
@@ -68,12 +87,26 @@ pub fn run(runs: &[Run], query: &str, session: &str) -> io::Result<Option<String
         if !event::poll(Duration::from_secs(60))? {
             continue;
         }
-        let Event::Key(key) = event::read()? else { continue };
-        if key.kind == KeyEventKind::Release {
-            continue;
-        }
-        match p.key(key) {
+        let step = match event::read()? {
+            Event::Key(key) if key.kind != KeyEventKind::Release => p.key(key),
+            Event::Mouse(m) => match p.mouse(m, hits.len()) {
+                Some(step) => step,
+                None => continue,
+            },
+            _ => continue,
+        };
+        match step {
             Step::Stay => {}
+            Step::Pick(i) if i == p.selected => {
+                break hits.get(i).map(|&(_, i, _)| entries[i].last.command.clone());
+            }
+            Step::Pick(i) => p.selected = i,
+            Step::Set(scope) => {
+                p.scope = scope;
+                entries = super::entries(runs, p.scope, &dir, session);
+                (p.selected, p.top) = (0, 0);
+                p.cascade.start();
+            }
             Step::Move(by) => {
                 if !hits.is_empty() {
                     p.selected = p.selected.saturating_add_signed(by).min(hits.len() - 1);
@@ -105,12 +138,36 @@ struct Picker {
     trail: Trail,
     cascade: Cascade,
     now: u64,
+    /// The screen row of the search line.
+    first_row: u16,
+    /// The pointer, in screen cells.
+    hover: Option<(u16, u16)>,
+    /// What a click hits on the search and bottom lines: (row, from, to, what).
+    targets: Vec<(u16, u16, u16, Target)>,
+    /// How many list rows the last frame had.
+    rows: usize,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Hot {
+    Row(usize),
+    Target(u16, u16, Target),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    Scope(Scope),
+    Done,
+    Quit,
 }
 
 enum Step {
     Stay,
     Move(isize),
     Scope(isize),
+    Set(Scope),
+    /// A click on a row: select it, or use it if it already is.
+    Pick(usize),
     Done,
     Quit,
 }
@@ -145,6 +202,39 @@ impl Picker {
         }
     }
 
+    /// A click picks a row (again uses it), the wheel moves, and chips and
+    /// hints are buttons. `None` when nothing changed, so no redraw.
+    fn mouse(&mut self, m: MouseEvent, hits: usize) -> Option<Step> {
+        let before = self.hot(hits);
+        self.hover = Some((m.row, m.column));
+        let hot = self.hot(hits);
+        match m.kind {
+            MouseEventKind::ScrollUp => Some(Step::Move(-1)),
+            MouseEventKind::ScrollDown => Some(Step::Move(1)),
+            MouseEventKind::Down(MouseButton::Left) => Some(match hot {
+                Some(Hot::Row(i)) => Step::Pick(i),
+                Some(Hot::Target(_, _, Target::Scope(s))) => Step::Set(s),
+                Some(Hot::Target(_, _, Target::Done)) => Step::Done,
+                Some(Hot::Target(_, _, Target::Quit)) => Step::Quit,
+                None => Step::Stay,
+            }),
+            _ => (hot != before).then_some(Step::Stay),
+        }
+    }
+
+    /// What the pointer is over.
+    fn hot(&self, hits: usize) -> Option<Hot> {
+        let (row, col) = self.hover?;
+        if let Some(&(_, from, _, t)) =
+            self.targets.iter().find(|&&(r, from, to, _)| r == row && (from..to).contains(&col))
+        {
+            return Some(Hot::Target(row, from, t));
+        }
+        let i = usize::from(row.checked_sub(self.first_row + 1)?);
+        let index = self.top + i;
+        (i < self.rows && index < hits).then_some(Hot::Row(index))
+    }
+
     fn edit(&mut self, f: impl FnOnce(&mut String)) -> Step {
         f(&mut self.query);
         (self.selected, self.top) = (0, 0);
@@ -170,29 +260,33 @@ impl Picker {
         let (subtle, reset) = (ansi::subtle(), ansi::RESET);
         let narrow = cols < 64;
 
-        // The search line: prompt, query, scope chips, count.
-        let mut chips = String::new();
-        let mut chips_w = 0;
-        for scope in Scope::ALL {
-            let on = scope == self.scope;
-            if narrow && !on {
-                continue;
-            }
-            let label = format!(" {} ", scope.label());
-            chips_w += label.width() + 1;
-            if on {
-                chips += &format!(
-                    "{}{}\x1b[1m{label}{reset} ",
-                    ansi::tint(t.blue, 0.30),
-                    ansi::fg(t.fg)
-                );
-            } else {
-                chips += &format!("{subtle}{label}{reset} ");
-            }
-        }
+        self.rows = list;
+        self.targets.clear();
+        let row0 = self.first_row;
+
+        // The search line: prompt, query, scope chips (buttons), count.
+        let shown: Vec<(Scope, String)> = Scope::ALL
+            .into_iter()
+            .filter(|&s| !narrow || s == self.scope)
+            .map(|s| (s, format!(" {} ", s.label())))
+            .collect();
+        let chips_w: usize = shown.iter().map(|(_, l)| l.width() + 1).sum();
         let count = fmt::thousands(hits.len() as u64);
         let query_w = self.query.width();
         let gap = cols.saturating_sub(4 + query_w + chips_w + count.len() + 2);
+        let mut chips = String::new();
+        let mut x = (3 + query_w + gap) as u16;
+        for (scope, label) in shown {
+            let w = label.width() as u16;
+            // On a phone the one chip cycles through the scopes.
+            let target = if narrow { self.scope.next() } else { scope };
+            let hot = button::over(self.hover, row0, x, x + w);
+            let look = if scope == self.scope { Look::On } else { Look::Quiet };
+            let look = if look == Look::Quiet && !hot { Look::Off } else { look };
+            chips += &format!("{}{label}{reset} ", button::style(look, hot));
+            self.targets.push((row0, x, x + w, Target::Scope(target)));
+            x += w + 1;
+        }
         let mut s = format!(
             "\r\x1b[2K {}❯{reset} {}{}{chips} {subtle}{count}{reset}",
             ansi::accent(),
@@ -220,8 +314,11 @@ impl Picker {
             let e = &entries[*at];
             let on = self.top + i == self.selected;
             let glow = self.trail.glow(self.top + i);
+            let pointed = self.hover.is_some_and(|(r, _)| r == row0 + 1 + i as u16);
             let bg = if on {
                 ansi::selection()
+            } else if pointed {
+                ansi::tint(t.blue, 0.12)
             } else if glow > 0.0 {
                 ansi::tint(t.blue, 0.16 * glow)
             } else {
@@ -253,8 +350,24 @@ impl Picker {
         // What we know about the one under the cursor.
         // Keys on the right, when there is room for both.
         s += "\r\n\x1b[2K";
-        let hint = format!("{subtle}⏎ use  ⇥ scope  esc{reset}");
-        let hint_w = if narrow { 0 } else { fmt::visible_width(&hint) + 2 };
+        let bottom = row0 + 1 + list as u16;
+        let parts = [
+            ("⏎ use", Target::Done),
+            ("⇥ scope", Target::Scope(self.scope.next())),
+            ("esc", Target::Quit),
+        ];
+        let hint_w =
+            if narrow { 0 } else { parts.iter().map(|(l, _)| l.width() + 2).sum::<usize>() + 2 };
+        let mut hint = String::new();
+        let mut x = cols.saturating_sub(hint_w) as u16;
+        for (label, target) in parts {
+            let w = label.width() as u16 + 2;
+            let hot = button::over(self.hover, bottom, x, x + w);
+            let style = if hot { button::style(Look::Quiet, true) } else { subtle.clone() };
+            hint += &format!("{style} {label} {reset}");
+            self.targets.push((bottom, x, x + w, target));
+            x += w;
+        }
         let mut used = 0;
         if let Some((_, at, _)) = hits.get(self.selected) {
             let info = details(&entries[*at], cols.saturating_sub(4 + hint_w));

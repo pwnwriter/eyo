@@ -10,6 +10,7 @@ use super::state::{Clip, Pane, Prompt, State};
 use super::tabs::Tabs;
 use super::{Hit, Tap, Ui, clipboard};
 use crate::fs::{Entry, SortKey};
+use crate::ui::button::{self, Look};
 use crate::ui::{ansi, fmt};
 use crate::view::Ctx;
 
@@ -81,16 +82,18 @@ pub fn frame<'s>(
     Ok(())
 }
 
-/// A clickable label at a 1-based cell; returns its width.
+/// A clickable label at a 1-based cell, lit up under the pointer; returns
+/// its width.
 fn button(
     out: &mut impl Write,
     ui: &mut Ui,
     (row, col): (u16, u16),
     label: &str,
-    style: &str,
+    look: Look,
     tap: Tap,
 ) -> io::Result<u16> {
     let width = label.width() as u16;
+    let style = button::style(look, button::over(ui.hover, row - 1, col - 1, col - 1 + width));
     write!(out, "\x1b[{row};{col}H{style}{label}{}", ansi::RESET)?;
     ui.buttons.push((row - 1, col - 1, col - 1 + width, tap));
     Ok(width)
@@ -103,39 +106,47 @@ fn toolbar(out: &mut impl Write, state: &State, ui: &mut Ui, w: u16) -> io::Resu
     if w < NARROW {
         return path(out, state, ui, (2, w.saturating_sub(1)));
     }
-    let (bold, subtle, accent) = (ansi::BOLD, ansi::subtle(), ansi::accent());
-    let on = format!("{}{bold}{accent}", ansi::selection());
     let mut col = 1;
     for (label, back) in [(" ‹ ", true), (" › ", false)] {
-        let style = if state.can_go(back) { bold.to_owned() } else { subtle.clone() };
+        let look = if state.can_go(back) { Look::Quiet } else { Look::Off };
         let tap = if back { Tap::Back } else { Tap::Forward };
-        col += button(out, ui, (1, col), label, &style, tap)?;
+        col += button(out, ui, (1, col), label, look, tap)?;
     }
 
     // The right-hand cluster, measured first so the path gets what is left.
-    // The views are one pill, like Finder's segmented control: the others sit
-    // on a faint band.
-    let band = ansi::stripe().unwrap_or_default();
-    let mut right: Vec<(String, String, Tap, u16)> = Pane::ALL
+    // The views are one filled bar, like Finder's segmented control, with
+    // the current one lit. Sort and search say what they do when there's room.
+    let roomy = w >= 100;
+    let mut right: Vec<(String, Look, Tap, u16)> = Pane::ALL
         .into_iter()
         .map(|pane| {
-            let style = if pane == state.pane { on.clone() } else { format!("{band}{subtle}") };
-            (format!(" {} ", pane.icon()), style, Tap::View(pane), 0)
+            let look = if pane == state.pane { Look::On } else { Look::Plain };
+            // Words when there's room: the icons are tiny in most fonts.
+            let label = if w >= 120 { pane.name() } else { pane.icon() };
+            (format!(" {label} "), look, Tap::View(pane), 0)
         })
         .collect();
     if let Some(last) = right.last_mut() {
         last.3 = 2;
     }
-    right.push((" ⇅ ".into(), String::new(), Tap::Act(Action::Sort), 1));
-    right.push((" ⌕ ".into(), String::new(), Tap::Act(Action::Filter), 1));
-    let select = if ui.selecting { " Done " } else { " Select " };
-    let style = if ui.selecting { on.clone() } else { String::new() };
-    right.push((select.into(), style, Tap::Select, 0));
+    let sort = match state.order.key {
+        SortKey::Name => "Name",
+        SortKey::Time => "Date",
+        SortKey::Size => "Size",
+        SortKey::Ext => "Kind",
+    };
+    let (sort, search) =
+        if roomy { (format!(" ⇅ {sort} "), " ⌕ Search ") } else { (" ⇅ ".into(), " ⌕ ") };
+    right.push((sort, Look::Quiet, Tap::Act(Action::Sort), 1));
+    right.push((search.into(), Look::Quiet, Tap::Act(Action::Filter), 1));
+    let (select, look) =
+        if ui.selecting { (" Done ", Look::On) } else { (" Select ", Look::Plain) };
+    right.push((select.into(), look, Tap::Select, 0));
     let right_w: u16 = right.iter().map(|(l, .., gap)| l.width() as u16 + gap).sum();
     let start = w.saturating_sub(right_w);
     let mut x = start;
-    for (label, style, tap, gap) in right {
-        x += button(out, ui, (1, x), &label, &style, tap)? + gap;
+    for (label, look, tap, gap) in right {
+        x += button(out, ui, (1, x), &label, look, tap)? + gap;
     }
     path(out, state, ui, (col + 1, start.saturating_sub(1)))
 }
@@ -172,7 +183,17 @@ fn dock_bar(out: &mut impl Write, state: &State, ui: &mut Ui, w: u16, h: u16) ->
         let i = i as u16;
         let (from, to) = (i * w / n, (i + 1) * w / n);
         let width = usize::from(to - from);
-        let bg = if on { selection.as_str() } else { band.as_str() };
+        let hot = button::over(ui.hover, icon_row - 1, from, to)
+            || button::over(ui.hover, label_row - 1, from, to);
+        let lit;
+        let bg = if enabled && hot {
+            lit = button::style(if on { Look::On } else { Look::Plain }, true);
+            lit.as_str()
+        } else if on {
+            selection.as_str()
+        } else {
+            band.as_str()
+        };
         let fg = match (enabled, on) {
             (false, _) => subtle.clone(),
             (true, true) => format!("{bold}{accent}"),
@@ -230,9 +251,14 @@ fn path(
     let last = crumbs.len().saturating_sub(1);
     for (i, (label, path)) in crumbs.into_iter().enumerate() {
         let label = fmt::ellipsize(&label, room.saturating_sub(2).max(4));
-        let style = if i == last { bold } else { "" };
-        write!(out, "{style}{label}{reset}")?;
         let end = col + label.width() as u16;
+        let hot = button::over(ui.hover, 0, col - 1, end - 1);
+        let style = match (hot, i == last) {
+            (true, _) => format!("\x1b[4m{accent}{bold}"),
+            (false, true) => bold.to_owned(),
+            (false, false) => String::new(),
+        };
+        write!(out, "{style}{label}{reset}")?;
         ui.crumbs.push((col - 1, end - 1, path));
         col = end;
         if i < last {
@@ -515,11 +541,14 @@ fn table<'s>(
         } else {
             (text, cx)
         };
-        button(out, ui, (top, col), &label, &style, Tap::Sort(key))?;
-        // The whole column header is the target, not just its words.
-        if let Some(last) = ui.buttons.last_mut() {
-            last.2 = last.1 + cw as u16;
-        }
+        // The whole column header is the target, not just its words, and
+        // lights up under the pointer.
+        let (from, to) = (col - 1, col - 1 + cw as u16);
+        let hot = button::over(ui.hover, top - 1, from, to);
+        let fill = if hot { button::style(Look::Quiet, true) } else { String::new() };
+        let label = format!("{label:<width$}", width = cw.saturating_sub(1));
+        write!(out, "\x1b[{top};{col}H{fill}{style}{label}{}", ansi::RESET)?;
+        ui.buttons.push((top - 1, from, to, Tap::Sort(key)));
     }
 
     let rows = body.saturating_sub(1);
@@ -879,14 +908,13 @@ fn bottom(out: &mut impl Write, state: &State, ui: &mut Ui, w: u16, h: u16) -> i
     let left = state.current().map(|e| details(e, narrow)).unwrap_or_default();
     let left = fmt::ellipsize(&left, usize::from(x.saturating_sub(3)));
     write!(out, "{subtle}{left}{reset}")?;
-    let button_style = format!("{}{}", ansi::selection(), ansi::BOLD);
     for (i, (text, tap)) in right.into_iter().enumerate() {
         if i > 0 {
             write!(out, "\x1b[{h};{x}H{subtle} · {reset}")?;
             x += 3;
         }
         x += match tap {
-            Some(tap) => button(out, ui, (h, x), &text, &button_style, tap)?,
+            Some(tap) => button(out, ui, (h, x), &text, Look::Plain, tap)?,
             None => {
                 write!(out, "\x1b[{h};{x}H{subtle}{text}{reset}")?;
                 text.width() as u16
@@ -900,9 +928,8 @@ fn bottom(out: &mut impl Write, state: &State, ui: &mut Ui, w: u16, h: u16) -> i
 fn confirm(out: &mut impl Write, ui: &mut Ui, h: u16, question: &str) -> io::Result<()> {
     write!(out, "{}{question}{}", ansi::accent(), ansi::RESET)?;
     let x = 2 + question.width() as u16 + 2;
-    let style = format!("{}{}", ansi::selection(), ansi::BOLD);
-    let yes = button(out, ui, (h, x), " Yes ", &style, Tap::Answer(true))?;
-    button(out, ui, (h, x + yes + 1), " No ", &style, Tap::Answer(false))?;
+    let yes = button(out, ui, (h, x), " Yes ", Look::On, Tap::Answer(true))?;
+    button(out, ui, (h, x + yes + 1), " No ", Look::Plain, Tap::Answer(false))?;
     Ok(())
 }
 
@@ -910,7 +937,6 @@ fn confirm(out: &mut impl Write, ui: &mut Ui, h: u16, question: &str) -> io::Res
 /// least important go first when the row is short.
 fn actions(out: &mut impl Write, state: &State, ui: &mut Ui, w: u16, h: u16) -> io::Result<()> {
     let n = state.marked.len();
-    let style = format!("{}{}", ansi::selection(), ansi::BOLD);
     let (subtle, reset) = (ansi::subtle(), ansi::RESET);
     let mut wanted: Vec<(&str, Action)> = vec![(" Copy ", Action::Yank), (" Cut ", Action::Cut)];
     if clipboard::peek().is_some() {
@@ -934,14 +960,15 @@ fn actions(out: &mut impl Write, state: &State, ui: &mut Ui, w: u16, h: u16) -> 
     }
 
     let mut x = 2;
-    x += button(out, ui, (h, x), done, &style, Tap::Done)? + 1;
+    x += button(out, ui, (h, x), done, Look::On, Tap::Done)? + 1;
     let start = w.saturating_sub(width(&wanted) as u16);
     if usize::from(start.saturating_sub(x)) > count.width() + 1 {
         write!(out, "\x1b[{h};{}H{subtle}{count}{reset}", x + 1)?;
     }
     let mut x = start;
     for (label, action) in wanted {
-        x += button(out, ui, (h, x), label, &style, Tap::Act(action))? + 1;
+        let look = if action == Action::Trash { Look::Danger } else { Look::Plain };
+        x += button(out, ui, (h, x), label, look, Tap::Act(action))? + 1;
     }
     Ok(())
 }

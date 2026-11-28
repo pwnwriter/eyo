@@ -12,6 +12,7 @@ use crate::fs::Entry;
 use crate::fs::git::{self, Mark};
 use crate::render::highlight::Highlighter;
 use crate::term::{Geometry, Screen};
+use crate::ui::button::{self, Look};
 use crate::ui::theme::{self, ansi};
 use crate::ui::{fmt, motion};
 use crate::view::summary;
@@ -46,7 +47,18 @@ pub fn run(screen: &mut Screen, entries: &[Entry]) -> io::Result<()> {
             view.scroll = view.scroll.saturating_add_signed(edge);
             continue;
         }
-        let event = event::read()?;
+        // A moving pointer only redraws when it crosses a button.
+        let event = loop {
+            let event = event::read()?;
+            match event {
+                Event::Mouse(m) if m.kind == MouseEventKind::Moved => {
+                    if view.point(m.row, m.column) || view.gliding() {
+                        break event;
+                    }
+                }
+                _ => break event,
+            }
+        };
         let step = match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => {
                 view.notice = None;
@@ -181,6 +193,8 @@ struct View {
     plain: bool,
     /// Footer buttons from the last frame: (row, from, to, what).
     taps: Vec<(u16, u16, u16, Tap)>,
+    /// The pointer (0-based): the button under it lights up.
+    hover: Option<(u16, u16)>,
     /// The scroll position on screen, gliding towards `scroll`.
     glide: Option<f32>,
     drawn: Option<std::time::Instant>,
@@ -199,6 +213,14 @@ enum Tap {
 }
 
 impl View {
+    /// Note where the pointer is; true when it moved onto or off a button.
+    fn point(&mut self, row: u16, col: u16) -> bool {
+        let hot = |v: &Self| v.taps.iter().position(|&(r, a, b, _)| button::over(v.hover, r, a, b));
+        let before = hot(self);
+        self.hover = Some((row, col));
+        before != hot(self)
+    }
+
     /// A drag selects lines and copies them on release. Taps work too, for
     /// phones, where a finger drag scrolls: tap a line, tap another to select
     /// everything between, tap inside the selection to clear it, then Copy.
@@ -626,7 +648,6 @@ impl View {
         files: usize,
     ) -> io::Result<()> {
         let (accent, subtle, reset) = (ansi::accent(), ansi::subtle(), ansi::RESET);
-        let button = format!("{}{}", ansi::selection(), ansi::BOLD);
         let (buttons, hint): (Vec<(String, Tap)>, String) = match (&self.notice, selected) {
             (Some(notice), _) => (Vec::new(), format!("✓ {notice}")),
             (None, Some(range)) => {
@@ -662,7 +683,9 @@ impl View {
             if x + width > left + room {
                 break;
             }
-            write!(out, "\x1b[{row};{x}H{button}{label}{reset}")?;
+            let hot = button::over(self.hover, row - 1, x - 1, x - 1 + width);
+            let look = if tap == Tap::CopySelection { Look::On } else { Look::Plain };
+            write!(out, "\x1b[{row};{x}H{}{label}{reset}", button::style(look, hot))?;
             self.taps.push((row - 1, x - 1, x - 1 + width, tap));
             x += width + 1;
         }

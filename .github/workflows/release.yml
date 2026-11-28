@@ -1,0 +1,87 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # glibc: the fast builds. Built on 22.04, so they run on glibc 2.35+.
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm }
+          # Fully static (musl + mimalloc): runs on any Linux, Alpine included,
+          # but file-heavy commands are slower (musl reads folders in small chunks).
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-apple-darwin, os: macos-latest }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: musl toolchain
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: build
+        shell: bash
+        run: |
+          # Static and at a fixed address, like the glibc builds (see build.rs).
+          if [[ ${{ matrix.target }} == *musl ]]; then
+            export RUSTFLAGS="-C relocation-model=static"
+          fi
+          cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: package
+        shell: bash
+        run: |
+          name=eyo-${GITHUB_REF_NAME}-${{ matrix.target }}
+          bin=target/${{ matrix.target }}/release/eyo
+          mkdir -p "$name/completions"
+          cp "$bin" README.md LICENSE "$name/"
+          if "$bin" --version >/dev/null 2>&1; then
+            "$bin" completions bash > "$name/completions/eyo.bash"
+            "$bin" completions zsh > "$name/completions/_eyo"
+            "$bin" completions fish > "$name/completions/eyo.fish"
+          fi
+          tar czf "$name.tar.gz" "$name"
+          shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: eyo-*.tar.gz*
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: eyo-*
+          generate_release_notes: true

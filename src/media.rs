@@ -19,6 +19,7 @@ use crossterm::event::{
 
 use crate::fs::{Entry, Kind};
 use crate::term::{Geometry, Screen, kitty};
+use crate::ui::button::{self, Look};
 use crate::ui::theme::{self, ansi};
 use crate::ui::{fmt, motion};
 use crate::view::{Medium, Pixels, Thumbs};
@@ -127,6 +128,8 @@ struct Viewer<'a> {
     shown: Option<u32>,
     doc: Option<Doc>,
     buttons: Vec<(u16, u16, u16, Act)>,
+    /// The pointer, 1-based: the button under it lights up.
+    hover: Option<(u16, u16)>,
     notice: Option<(String, Instant)>,
     /// Quick previews replaced by the photo, to free once it is up.
     stale: Vec<u32>,
@@ -260,6 +263,7 @@ impl<'a> Viewer<'a> {
             shown: None,
             doc: None,
             buttons: Vec::new(),
+            hover: None,
             notice: None,
             stale: Vec::new(),
             press: None,
@@ -322,7 +326,17 @@ impl<'a> Viewer<'a> {
             }
             let act = match event::read()? {
                 Event::Key(key) if key.kind != KeyEventKind::Release => self.key(key),
-                Event::Mouse(m) => self.mouse(m),
+                // A moving pointer only redraws when it crosses a button.
+                Event::Mouse(m) if m.kind == MouseEventKind::Moved => {
+                    if !self.point(m.row + 1, m.column + 1) {
+                        continue;
+                    }
+                    None
+                }
+                Event::Mouse(m) => {
+                    self.point(m.row + 1, m.column + 1);
+                    self.mouse(m)
+                }
                 Event::Resize(..) => {
                     while event::poll(Duration::from_millis(40))?
                         && matches!(event::read()?, Event::Resize(..))
@@ -421,6 +435,17 @@ impl<'a> Viewer<'a> {
             KeyCode::Char('o') | KeyCode::Enter => Act::Open,
             _ => return None,
         })
+    }
+
+    /// Note where the pointer is (1-based); true when it moved onto or off a
+    /// button.
+    fn point(&mut self, row: u16, col: u16) -> bool {
+        let hot = |v: &Self| {
+            v.buttons.iter().position(|&(r, from, to, _)| button::over(v.hover, r, from, to))
+        };
+        let before = hot(self);
+        self.hover = Some((row, col));
+        before != hot(self)
     }
 
     fn mouse(&mut self, m: MouseEvent) -> Option<Act> {
@@ -653,17 +678,18 @@ impl<'a> Viewer<'a> {
             }
             let row = geo.rows;
             let slot = (cols / dock.len() as u16).max(1);
-            let pill = ansi::tint(t.fg, 0.10);
             for (i, (label, act)) in dock.into_iter().enumerate() {
                 let from = i as u16 * slot + 1;
                 let width = slot.clamp(3, 7);
                 let at = from + slot.saturating_sub(width) / 2;
                 let side = usize::from(width.saturating_sub(1) / 2);
                 let after = usize::from(width).saturating_sub(side + 1);
+                let hot = button::over(self.hover, row, from, from + slot);
+                let look = if act == Act::Close { Look::Danger } else { Look::Plain };
                 write!(
                     out,
-                    "\x1b[{row};{at}H{pill}{}{}{label}{}{reset}",
-                    ansi::fg(t.fg),
+                    "\x1b[{row};{at}H{}{}{label}{}{reset}",
+                    button::style(look, hot),
                     " ".repeat(side),
                     " ".repeat(after)
                 )?;
@@ -695,11 +721,15 @@ impl<'a> Viewer<'a> {
             if col + w + 2 + right_w + 3 > cols {
                 break;
             }
-            if label.is_empty() {
-                write!(out, "{key}{k}{reset} ")?;
+            // A hint is a button: under the pointer it fills like one.
+            if button::over(self.hover, row, col, col + w) {
+                write!(out, "{}{text}{reset}", button::style(Look::Quiet, true))?;
+            } else if label.is_empty() {
+                write!(out, "{key}{k}{reset}")?;
             } else {
-                write!(out, "{key}{k}{reset} {subtle}{label}{reset}   ")?;
+                write!(out, "{key}{k}{reset} {subtle}{label}{reset}")?;
             }
+            write!(out, "{}", if label.is_empty() { " " } else { "   " })?;
             self.buttons.push((row, col, col + w, act));
             col += w + if label.is_empty() { 1 } else { 3 };
         }

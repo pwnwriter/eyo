@@ -67,7 +67,8 @@ eval "$(eyo init zsh)"      # bash: eyo init bash · fish: eyo init fish | sourc
 - **Pictures and PDFs full screen**, inside the terminal: flip through photos, scroll PDFs like a web page, zoom.
 - **Archives are folders**: browse a zip or tarball with thumbnails, `e` to extract.
 - **Drag and drop**, even over SSH: drag a file from a server onto your desktop or an AI chat.
-- **Tabs**, a clipboard shared between sessions, mouse and touch everywhere.
+- **Mouse everywhere**: every button lights up under the pointer, and the pickers take clicks and the wheel.
+- **Tabs**, a clipboard shared between sessions, touch-friendly on phones.
 - **Phones**: a thumb-sized dock, one-column views and tap-to-select.
 
 <details>
@@ -174,6 +175,9 @@ eyo --json src | jq -r 'select(.git == "modified") | .path'
 nix profile install github:pwnwriter/lsx
 cargo install --git https://github.com/pwnwriter/lsx   # needs poppler + ffmpegthumbnailer for PDF/video thumbnails
 ```
+
+Or grab a binary from [Releases](https://github.com/pwnwriter/lsx/releases): Linux (x86_64, arm64) and macOS (Apple
+Silicon, Intel). The `-musl` builds are fully static and run on any Linux, but are slower on big folders.
 
 <details>
 <summary><b>Home Manager</b></summary>

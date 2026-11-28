@@ -4,7 +4,9 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+};
 use crossterm::terminal;
 use unicode_width::UnicodeWidthStr;
 
@@ -21,8 +23,15 @@ impl Raw {
     }
 }
 
+/// Clicks, the wheel and pointer motion (SGR encoding).
+const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1003h\x1b[?1006h";
+const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1003l\x1b[?1000l";
+
 impl Drop for Raw {
     fn drop(&mut self) {
+        if let Ok(mut tty) = OpenOptions::new().write(true).open("/dev/tty") {
+            let _ = tty.write_all(MOUSE_OFF.as_bytes());
+        }
         let _ = terminal::disable_raw_mode();
     }
 }
@@ -39,7 +48,10 @@ pub fn run(dirs: &[Dir], query: &[String], now: u64) -> io::Result<Option<String
     let _raw = Raw::enter()?;
     let (cols, rows) = terminal::size()?;
     let height = usize::from(rows / 2).clamp(4, 14).min(usize::from(rows));
-    write!(tty, "{}\x1b[{}A\r", "\n".repeat(height - 1), height - 1)?;
+    write!(tty, "{}\x1b[{}A\r{MOUSE_ON}", "\n".repeat(height - 1), height - 1)?;
+    tty.flush()?;
+    // Clicks arrive in screen rows; the search line is on this one.
+    let first_row = crate::term::cursor_row(&mut tty).unwrap_or(0);
 
     let mut picker = Picker {
         query: query.join(" "),
@@ -47,6 +59,7 @@ pub fn run(dirs: &[Dir], query: &[String], now: u64) -> io::Result<Option<String
         top: 0,
         trail: Trail::default(),
         cascade: Cascade::default(),
+        pointed: None,
     };
     picker.cascade.start();
     let chosen = loop {
@@ -64,6 +77,24 @@ pub fn run(dirs: &[Dir], query: &[String], now: u64) -> io::Result<Option<String
                 Step::Done => break hits.get(picker.selected).map(|h| h.dir.path.to_owned()),
                 Step::Quit => break None,
             },
+            // A click picks a row and a second click goes there; the wheel
+            // moves; the row under the pointer lights up.
+            Event::Mouse(m) => {
+                let row = usize::from(m.row).checked_sub(usize::from(first_row) + 1);
+                let index = row.filter(|&r| r < height - 1).map(|r| picker.top + r);
+                let index = index.filter(|&i| i < hits.len());
+                match m.kind {
+                    MouseEventKind::ScrollUp => picker.select(-1, hits.len()),
+                    MouseEventKind::ScrollDown => picker.select(1, hits.len()),
+                    MouseEventKind::Down(MouseButton::Left) => match index {
+                        Some(i) if i == picker.selected => break Some(hits[i].dir.path.to_owned()),
+                        Some(i) => picker.selected = i,
+                        None => {}
+                    },
+                    _ => {}
+                }
+                picker.pointed = index;
+            }
             _ => {}
         }
     };
@@ -79,6 +110,8 @@ struct Picker {
     top: usize,
     trail: Trail,
     cascade: Cascade,
+    /// The row under the pointer.
+    pointed: Option<usize>,
 }
 
 enum Step {
@@ -179,6 +212,8 @@ impl Picker {
             let name_at = path.rfind('/').map_or(0, |i| i + 1);
             s += if on { &accent } else { "" };
             let glow = self.trail.glow(self.top + i);
+            // Under the pointer: half lit, so a click's target is clear.
+            let glow = if self.pointed == Some(self.top + i) { glow.max(0.5) } else { glow };
             let fading;
             s += if on {
                 " ▌ "

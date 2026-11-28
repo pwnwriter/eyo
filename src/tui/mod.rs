@@ -57,6 +57,8 @@ pub struct Ui {
     motion: motion::Motion,
     /// How pictures reach the terminal, for the full-screen viewer.
     medium: crate::view::Medium,
+    /// Where the pointer is (0-based row, col): buttons under it light up.
+    hover: Option<(u16, u16)>,
 }
 
 /// What a toolbar or action-bar button does.
@@ -227,6 +229,24 @@ impl Ui {
             .map(|(.., path)| path.clone())
     }
 
+    /// Note where the pointer is; true when that changes which button or
+    /// crumb it is over, so the highlight has to move.
+    fn point(&mut self, row: u16, col: u16) -> bool {
+        let before = self.hot();
+        self.hover = Some((row, col));
+        before != self.hot()
+    }
+
+    fn hot(&self) -> Option<(u16, u16, u16)> {
+        let (row, col) = self.hover?;
+        let button =
+            self.buttons.iter().find(|(r, from, to, _)| *r == row && (*from..*to).contains(&col));
+        let crumb = (row == 0)
+            .then(|| self.crumbs.iter().find(|(from, to, _)| (*from..*to).contains(&col)))
+            .flatten();
+        button.map(|&(r, f, t, _)| (r, f, t)).or(crumb.map(|&(f, t, _)| (0, f, t)))
+    }
+
     fn button_at(&self, row: u16, col: u16) -> Option<Tap> {
         let hit =
             self.buttons.iter().find(|(r, from, to, _)| *r == row && (*from..*to).contains(&col));
@@ -288,6 +308,7 @@ pub fn run(
         parent: None,
         motion: motion::Motion::default(),
         medium: ctx.thumbs.medium,
+        hover: None,
     };
     let mut input = Reader::new();
     ui.interact(&mut screen, true)?;
@@ -316,13 +337,22 @@ pub fn run(
                     let mut redraw = false;
                     loop {
                         let event = input.read()?;
-                        // Drag-and-drop data streams in without redrawing.
-                        redraw |= !matches!(event, Input::Dnd(_));
+                        // Drag-and-drop data streams in without redrawing, and a
+                        // moving pointer only redraws when it crosses a button.
+                        redraw |= !matches!(
+                            event,
+                            Input::Dnd(_)
+                                | Input::Event(Event::Mouse(MouseEvent {
+                                    kind: MouseEventKind::Moved,
+                                    ..
+                                }))
+                        );
                         let quit = match event {
                             Input::Event(Event::Key(key)) if key.kind != KeyEventKind::Release => {
                                 handle(key, &mut tabs, &mut ui, &mut screen)?
                             }
                             Input::Event(Event::Mouse(m)) => {
+                                redraw |= ui.point(m.row, m.column);
                                 mouse(m, &mut tabs, &mut ui, &mut screen)?
                             }
                             Input::Event(Event::Resize(..)) => {
@@ -860,6 +890,7 @@ mod tests {
             parent: None,
             motion: motion::Motion::default(),
             medium: crate::view::Medium::Off,
+            hover: None,
             per_row: 4,
             layout,
             crumbs: vec![(1, 2, PathBuf::from("/home")), (5, 9, PathBuf::from("/home/me"))],

@@ -22,6 +22,7 @@ nix build                        # the flake must keep building (git add new fil
 - `fs/`: entries, kinds, sorting, the thumbnail cache, git (`marks` for line bars, `status` for JSON), archives, `explain` for error messages.
 - `term/`: geometry, the one-round-trip probe, kitty graphics, the alternate screen, `Plain` (strips escapes for pipes), OSC 7577 `Resume`, and `input`: the file manager's own key, mouse, paste and OSC 72 parser (crossterm would turn OSC 72 into key presses).
 - `render/`: thumbnails drawn with tiny-skia, plus syntect highlighting.
+- `ui/`: the theme and its ANSI colours, formatting, motion, and `button`: one look for everything clickable, lit up under the pointer (every screen turns on pointer motion, 1003, and redraws only when the pointer crosses a button).
 - `view/`: grid, list, Quick Look, cat, plain and json output, plus the small tools: `tree`, `du`, `stats`, `hex`.
 - `fs/walk.rs`: the `.gitignore`-aware walker (the `ignore` crate) that tree and stats share.
 - `env/`: the built-in direnv: shell hooks, `.envrc` loading and diffing (`mod.rs`), approvals (`allow.rs`), cached Nix shells (`nix.rs`), and the bash stdlib (`stdlib.sh`).

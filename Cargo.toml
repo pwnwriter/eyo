@@ -33,6 +33,10 @@ serde_json = "1.0.154"
 clap_complete = "4.6.12"
 ignore = "0.4.35"
 
+# musl's allocator is slow under rayon; the static Linux build uses mimalloc.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "0.1", default-features = false }
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

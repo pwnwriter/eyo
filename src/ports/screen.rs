@@ -18,6 +18,7 @@ use crate::fs;
 use crate::term::input::{Input, Reader};
 use crate::term::{Geometry, Screen};
 use crate::tui::ops;
+use crate::ui::button::{self, Look};
 use crate::ui::fmt;
 use crate::ui::theme::{self, ansi};
 use crate::view::Ctx;
@@ -140,6 +141,8 @@ struct App {
     every: Duration,
     inspect: Option<Inspect>,
     buttons: Vec<(u16, u16, u16, Tap)>,
+    /// The pointer: the button under it lights up.
+    hover: Option<(u16, u16)>,
     /// First screen row of the table body and how many rows it shows.
     table: (u16, u16),
     last_click: Option<(usize, Instant)>,
@@ -165,6 +168,7 @@ pub fn run(only: &[u16], ctx: &Ctx) -> io::Result<()> {
         every: Duration::from_secs(1),
         inspect: None,
         buttons: Vec::new(),
+        hover: None,
         table: (0, 0),
         last_click: None,
         anim: Anim::new(),
@@ -175,19 +179,34 @@ pub fn run(only: &[u16], ctx: &Ctx) -> io::Result<()> {
     let mut input = Reader::new();
     let mut next = Instant::now() + app.every;
     let mut frame = Vec::with_capacity(64 << 10);
+    let mut draw = true;
     loop {
-        frame.clear();
-        app.draw(&mut frame, Geometry::detect())?;
-        screen.out.write_all(&frame)?;
-        screen.out.flush()?;
+        if draw {
+            frame.clear();
+            app.draw(&mut frame, Geometry::detect())?;
+            screen.out.write_all(&frame)?;
+            screen.out.flush()?;
+        }
+        draw = true;
 
         let mut wait = next.saturating_duration_since(Instant::now());
         if app.anim.busy() {
             wait = wait.min(anim::FRAME);
         }
         if input.poll(wait)? {
+            // A moving pointer only redraws when it crosses a button.
+            let mut idle = true;
             while input.poll(Duration::ZERO)? {
-                let quit = match input.read()? {
+                let event = input.read()?;
+                if let Input::Event(Event::Mouse(m)) = &event {
+                    let crossed = app.point(m.row, m.column);
+                    if m.kind == MouseEventKind::Moved {
+                        idle &= !crossed;
+                        continue;
+                    }
+                }
+                idle = false;
+                let quit = match event {
                     Input::Event(Event::Key(k)) if k.kind != KeyEventKind::Release => {
                         app.key(k, &mut screen, ctx)?
                     }
@@ -207,7 +226,11 @@ pub fn run(only: &[u16], ctx: &Ctx) -> io::Result<()> {
                     return Ok(());
                 }
             }
-        } else if Instant::now() >= next {
+            draw = !idle || app.anim.busy();
+        }
+        // Due even while the pointer keeps moving.
+        if Instant::now() >= next {
+            draw = true;
             if !app.frozen {
                 app.reload();
             }
@@ -216,6 +239,7 @@ pub fn run(only: &[u16], ctx: &Ctx) -> io::Result<()> {
         app.tick();
         if app.message.as_ref().is_some_and(|(_, at)| at.elapsed() > MESSAGE) {
             app.message = None;
+            draw = true;
         }
     }
 }
@@ -223,6 +247,21 @@ pub fn run(only: &[u16], ctx: &Ctx) -> io::Result<()> {
 const MESSAGE: Duration = Duration::from_secs(4);
 
 impl App {
+    /// Note where the pointer is; true when it moved onto or off a button.
+    fn point(&mut self, row: u16, col: u16) -> bool {
+        let hot = |a: &Self| {
+            a.buttons.iter().position(|&(r, from, to, _)| button::over(a.hover, r, from, to))
+        };
+        let before = hot(self);
+        self.hover = Some((row, col));
+        before != hot(self)
+    }
+
+    /// The SGR for a button at `row`, `from..to`, lit when the pointer is on it.
+    fn look(&self, look: Look, (row, from, to): (u16, u16, u16)) -> String {
+        button::style(look, button::over(self.hover, row, from, to))
+    }
+
     /// Look again, noting which ports opened and closed.
     fn reload(&mut self) {
         let before = self.watch.ports.clone();
@@ -945,7 +984,7 @@ impl App {
         let title = format!("{accent}{}ports{}{state}  ", ansi::BOLD, ansi::RESET);
         let left = format!("{title}{}", self.summary());
         let left = if fmt::visible_width(&left) > usize::from(w) - 1 { title } else { left };
-        let quit = format!("{}{} ✕ {}", ansi::selection(), ansi::BOLD, ansi::RESET);
+        let quit = format!("{} ✕ {}", self.look(Look::Plain, (0, w - 4, w - 1)), ansi::RESET);
         self.buttons.push((0, w - 4, w, Tap::Act(Act::Quit)));
         pen.at(0, w - 4, &quit)?;
         pen.at(0, 1, &fmt::ellipsize(&left, usize::from(w).saturating_sub(6)))
@@ -993,11 +1032,13 @@ impl App {
                 _ => "",
             };
             let label = format!("{name}{arrow}");
-            header += &format!(
-                "{}{}{reset} ",
-                if arrow.is_empty() { &subtle } else { bold },
-                fmt::fit(&label, cw, right)
-            );
+            let hot = sort.is_some() && button::over(self.hover, y + 1, cx, cx + cw as u16);
+            let style = match (hot, arrow.is_empty()) {
+                (true, _) => button::style(Look::Quiet, true),
+                (false, true) => subtle.clone(),
+                (false, false) => bold.to_owned(),
+            };
+            header += &format!("{style}{}{reset} ", fmt::fit(&label, cw, right));
             if let Some(sort) = sort {
                 self.buttons.push((y + 1, cx, cx + cw as u16, Tap::Sort(sort)));
             }
@@ -1336,9 +1377,15 @@ impl App {
         for t in Tab::ALL {
             let name = if short { &t.name()[..4.min(t.name().len())] } else { t.name() };
             let label = format!(" {name} ");
-            let style = if t == tab { on.clone() } else { subtle.clone() };
-            pen.at(y + 1, cx, &format!("{style}{label}{reset}"))?;
             let lw = label.width() as u16;
+            let style = if t == tab {
+                on.clone()
+            } else if button::over(self.hover, y + 1, cx, cx + lw) {
+                button::style(Look::Quiet, true)
+            } else {
+                subtle.clone()
+            };
+            pen.at(y + 1, cx, &format!("{style}{label}{reset}"))?;
             self.buttons.push((y + 1, cx, cx + lw, Tap::Tab(t)));
             if t == tab {
                 self.anim.tab_to = (f32::from(cx), f32::from(lw));
@@ -1453,7 +1500,6 @@ impl App {
 
     /// The last rows: a question, a message, or the buttons.
     fn bottom(&mut self, pen: &mut Pen, w: u16, h: u16, narrow: bool) -> io::Result<()> {
-        let style = format!("{}{}", ansi::selection(), ansi::BOLD);
         let (subtle, reset) = (ansi::subtle(), ansi::RESET);
         let row = h - 1;
         if let Some(ask) = &self.ask {
@@ -1466,8 +1512,11 @@ impl App {
             pen.at(row, 1, &format!("{red}{}{q}{reset}", ansi::BOLD))?;
             let mut cx = 1 + q.width() as u16 + 2;
             for (label, yes) in [(" Yes ", true), (" No ", false)] {
-                pen.at(row, cx, &format!("{style}{label}{reset}"))?;
                 let lw = label.width() as u16;
+                let look = if yes { Look::Danger } else { Look::Plain };
+                let hot = button::over(self.hover, row, cx, cx + lw)
+                    || narrow && button::over(self.hover, row - 1, cx, cx + lw);
+                pen.at(row, cx, &format!("{}{label}{reset}", button::style(look, hot)))?;
                 self.buttons.push((row, cx, cx + lw, Tap::Answer(yes)));
                 if narrow {
                     self.buttons.push((row - 1, cx, cx + lw, Tap::Answer(yes)));
@@ -1512,13 +1561,17 @@ impl App {
                 let label = fmt::ellipsize(label, cw.saturating_sub(1));
                 let danger = matches!(act, Act::Stop | Act::Kill);
                 let color = if danger { ansi::fg(theme::get().red) } else { ansi::BOLD.to_owned() };
+                let hot = button::over(self.hover, row - 1, from, to)
+                    || button::over(self.hover, row, from, to);
+                let lit = button::style(if danger { Look::Danger } else { Look::Plain }, true);
+                let bg = if hot { &lit } else { &band };
                 for (r, text, st) in [(row - 1, icon, &color), (row, label.as_str(), &subtle)] {
                     let pad = cw.saturating_sub(text.width());
                     let (l, rr) = (pad / 2, pad - pad / 2);
                     pen.at(
                         r,
                         from,
-                        &format!("{band}{:l$}{st}{text}{reset}{band}{:rr$}{reset}", "", ""),
+                        &format!("{bg}{:l$}{st}{text}{reset}{bg}{:rr$}{reset}", "", ""),
                     )?;
                     self.buttons.push((r, from, to, Tap::Act(act)));
                 }
@@ -1538,11 +1591,8 @@ impl App {
                 break;
             }
             let danger = matches!(act, Act::Stop | Act::Kill);
-            let st = if danger {
-                format!("{}{}", ansi::selection(), ansi::fg(theme::get().red))
-            } else {
-                style.clone()
-            };
+            let look = if danger { Look::Danger } else { Look::Plain };
+            let st = self.look(look, (row, cx, cx + lw));
             pen.at(row, cx, &format!("{st}{text}{reset}"))?;
             self.buttons.push((row, cx, cx + lw, Tap::Act(act)));
             cx += lw + 1;
@@ -1551,6 +1601,13 @@ impl App {
             pen.at(row, cx + 1, &text)?;
         }
         self.buttons.push((row, w - 7, w - 1, Tap::Act(Act::Quit)));
+        if button::over(self.hover, row, w - 7, w - 1) {
+            return pen.at(
+                row,
+                w - 7,
+                &format!("{}q quit{reset}", button::style(Look::Quiet, true)),
+            );
+        }
         pen.at(row, w - 7, &hints)
     }
 

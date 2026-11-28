@@ -123,6 +123,14 @@ impl Scope {
             Self::Session => "Session",
         }
     }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::All => Self::Here,
+            Self::Here => Self::Session,
+            Self::Session => Self::All,
+        }
+    }
 }
 
 /// One entry per command, newest first, within `scope`.
