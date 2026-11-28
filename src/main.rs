@@ -8,6 +8,7 @@ mod jump;
 mod media;
 mod ports;
 mod render;
+mod stdin;
 mod term;
 mod tui;
 mod ui;
@@ -20,5 +21,13 @@ mod viewer;
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() -> std::process::ExitCode {
-    app::run(&clap::Parser::parse())
+    let mut cli: cli::Cli = clap::Parser::parse();
+    let _spool = match stdin::take(&mut cli) {
+        Ok(spool) => spool,
+        Err(e) => {
+            eprintln!("eyo: {}", fs::explain(std::path::Path::new("stdin"), &e));
+            return std::process::ExitCode::from(2);
+        }
+    };
+    app::run(&cli)
 }

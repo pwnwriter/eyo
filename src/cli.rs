@@ -101,8 +101,7 @@ pub enum Command {
 /// The default command: list folders and print files.
 #[derive(Debug, Args)]
 pub struct Ls {
-    /// Files or folders to show.
-    #[arg(default_value = ".")]
+    /// Files or folders to show; `-` (or nothing, with data piped in) is stdin.
     pub paths: Vec<PathBuf>,
 
     /// Include entries starting with a dot.
@@ -396,7 +395,7 @@ pub fn schema() -> Value {
         "name": cmd.get_name(),
         "version": cmd.get_version(),
         "about": cmd.get_about().map(ToString::to_string),
-        "usage": "eyo [FLAGS] [PATHS] lists folders and prints files; eyo <COMMAND> runs a tool",
+        "usage": "eyo [FLAGS] [PATHS] lists folders and prints files; `cmd | eyo` or `-` shows stdin the same way (pictures, PDFs and videos too); in a pipe, files pass through unchanged; eyo <COMMAND> runs a tool",
         "flags": flags(&cmd),
         "commands": walk(&cmd, "", &flags),
         "exit_codes": {

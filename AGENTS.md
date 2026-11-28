@@ -27,6 +27,7 @@ nix build                        # the flake must keep building (git add new fil
 - `view/`: grid, list, Quick Look, cat, plain and json output, plus the small tools: `tree`, `du`, `stats`, `hex`.
 - `fs/walk.rs`: the `.gitignore`-aware walker (the `ignore` crate) that tree and stats share.
 - `env/`: the built-in direnv: shell hooks, `.envrc` loading and diffing (`mod.rs`), approvals (`allow.rs`), cached Nix shells (`nix.rs`), and the bash stdlib (`stdlib.sh`).
+- `stdin.rs`: `cmd | eyo` and `eyo -`: stdin spooled to a temp file named for its magic bytes; full-screen views read keys from `/dev/tty` when stdin is a pipe.
 - `viewer.rs`: the full-screen reader. `tui/`: the `eyo open` file manager (state, tabs, keys, mouse, draw, background previews, ops, and `dnd`: drag and drop over kitty's OSC 72 protocol, local and over SSH).
 
 ## Conventions

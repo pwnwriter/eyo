@@ -28,6 +28,7 @@ nix run github:pwnwriter/lsx -- open
 | `eyo`            | `ls`, eza         | A Finder-style grid of real thumbnails                              |
 | `eyo -l` · `-G`  | `ls -l`           | Icons, sizes, kinds and dates · grouped by kind                     |
 | `eyo file.rs`    | `bat`, `less`     | Highlighted source with git change bars in a full-screen reader     |
+| `cmd \| eyo`      | `bat`, `cat`      | Whatever is piped in: text highlighted, pictures, PDFs, videos shown |
 | `eyo look FILE`  | Quick Look        | A big preview with a Get Info panel                                 |
 | `eyo open`       | yazi, ranger      | A file manager with previews, tabs, drag and drop (even over SSH)   |
 | `eyo jump`       | zoxide            | Frecent folders; imports zoxide's database                          |
