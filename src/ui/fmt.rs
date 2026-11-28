@@ -7,7 +7,7 @@ use jiff::tz::TimeZone;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::theme::{self, ansi};
-use crate::fs::{Entry, Kind};
+use crate::fs::Entry;
 
 pub fn size(bytes: u64) -> String {
     const UNITS: [&str; 6] = ["B", "kB", "MB", "GB", "TB", "PB"];
@@ -116,13 +116,19 @@ pub fn fit(text: &str, width: usize, right: bool) -> String {
 /// SGR prefix for an entry's name.
 pub fn name_style(entry: &Entry) -> String {
     let t = theme::get();
-    match entry.kind() {
-        _ if entry.is_hidden() => ansi::DIM.to_owned(),
-        Kind::Folder => ansi::folder(),
-        Kind::Missing => format!("\x1b[9m{}", ansi::fg(t.red)),
-        Kind::Executable => ansi::fg(t.green),
-        _ if entry.symlink => format!("\x1b[3m{}", ansi::fg(t.cyan)),
-        _ => String::new(),
+    // From metadata alone: drawing a row never opens the file.
+    if entry.is_hidden() {
+        ansi::DIM.to_owned()
+    } else if entry.is_dir() {
+        ansi::folder()
+    } else if entry.meta.is_none() {
+        format!("\x1b[9m{}", ansi::fg(t.red))
+    } else if entry.symlink {
+        format!("\x1b[3m{}", ansi::fg(t.cyan))
+    } else if entry.is_exec() {
+        ansi::fg(t.green)
+    } else {
+        String::new()
     }
 }
 

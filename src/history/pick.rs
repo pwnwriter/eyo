@@ -2,7 +2,7 @@
 //! comes coloured, with whether it worked, where it ran and how long ago,
 //! and All · Here · Session a Tab apart.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Write};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -27,7 +27,7 @@ const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1003l\x1b[?1000l";
 
 impl Drop for Raw {
     fn drop(&mut self) {
-        if let Ok(mut tty) = OpenOptions::new().write(true).open("/dev/tty") {
+        if let Ok(mut tty) = crate::term::open_tty() {
             let _ = tty.write_all(MOUSE_OFF.as_bytes());
         }
         let _ = terminal::disable_raw_mode();
@@ -42,7 +42,8 @@ pub fn run(runs: &[Run], query: &str, session: &str) -> io::Result<Option<(Strin
         .ok()
         .or_else(|| std::env::current_dir().ok().map(|d| d.display().to_string()))
         .unwrap_or_default();
-    let mut tty = OpenOptions::new().read(true).write(true).open("/dev/tty")?;
+    crate::term::attach_stdin();
+    let mut tty = crate::term::open_tty()?;
     terminal::enable_raw_mode()?;
     let _raw = Raw;
     let (cols, rows) = terminal::size()?;

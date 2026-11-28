@@ -126,7 +126,7 @@ fn tool(
 /// Probe the terminal once and fix the theme.
 fn context(display: &Display, tty: bool, plain: bool, all: bool) -> Ctx {
     let caps = probe(display.graphics, tty && !plain);
-    theme::init(mode(display.theme, caps), caps.background);
+    theme::init(mode(display.theme, caps), colors(caps));
     let medium = medium(display.transfer, caps);
     let cache = (!display.no_cache && medium != Medium::Off).then(Cache::open).flatten();
     Ctx { geo: Geometry::detect(), thumbs: Thumbs { cache, medium }, all, tty }
@@ -164,7 +164,7 @@ fn jump(j: &Jump, tty: bool) -> io::Result<bool> {
     let now = jump::now();
     let mut stdout = io::stdout().lock();
     if j.interactive {
-        theme::init(theme::mode_from_env().unwrap_or(Mode::Dark), None);
+        picker_theme();
         let Some(path) = jump::pick::run(&dirs, &j.keywords, now)? else { return Ok(false) };
         writeln!(stdout, "{path}")?;
         // Not under `zi`: a program can't move its shell, so say what can.
@@ -185,7 +185,7 @@ fn jump(j: &Jump, tty: bool) -> io::Result<bool> {
             jump::top_tier(hits).into_iter().filter(|h| jump::exists(h.dir.path)).collect();
         drop(stdout);
         let mut out = writer(tty);
-        theme::init(theme::mode_from_env().unwrap_or(Mode::Dark), None);
+        theme::init(theme::mode_from_env().unwrap_or(Mode::Dark), theme::Colors::default());
         let (subtle, bold, reset) = (ansi::subtle(), ansi::BOLD, ansi::RESET);
         for h in &hits {
             if j.json {
@@ -293,6 +293,21 @@ fn graphics(flag: When) -> When {
     When::Auto
 }
 
+fn colors(caps: Caps) -> theme::Colors {
+    theme::Colors {
+        background: caps.background,
+        foreground: caps.foreground,
+        palette: caps.palette,
+    }
+}
+
+/// The pickers draw on the terminal even with stdout captured (Ctrl+R,
+/// `zi`), so they ask it for its colours themselves.
+fn picker_theme() {
+    let caps = if graphics(When::Auto) == When::Never { Caps::default() } else { term::probe() };
+    theme::init(mode(ThemeArg::Auto, caps), colors(caps));
+}
+
 fn mode(theme: ThemeArg, caps: Caps) -> Mode {
     match theme {
         ThemeArg::Dark => Mode::Dark,
@@ -323,7 +338,7 @@ fn history(h: &History, tty: bool) -> io::Result<bool> {
     let runs = history::parse(&text);
     let pick = !h.list && !h.json && io::stdin().is_terminal() && term::tty_available();
     if pick {
-        theme::init(theme::mode_from_env().unwrap_or(Mode::Dark), None);
+        picker_theme();
         let Some((command, run)) = history::pick::run(&runs, &h.query, &h.session)? else {
             return Ok(false);
         };

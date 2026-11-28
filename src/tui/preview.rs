@@ -1,9 +1,10 @@
+use std::collections::HashSet;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 
 use crate::fs::{self, Entry, Kind, Order, SortKey, archive};
 use crate::render::highlight::Highlighter;
@@ -29,14 +30,21 @@ pub struct Preview {
 pub struct Previews {
     ready: HashMap<Key, Option<Arc<Preview>>>,
     generation: u64,
-    tx: Sender<(u64, Key, Preview)>,
-    rx: Receiver<(u64, Key, Preview)>,
+    /// What the last frame asked for; queued builds no longer wanted are skipped.
+    wanted: Arc<Mutex<HashSet<Key>>>,
+    tx: Sender<(u64, Key, Option<Preview>)>,
+    rx: Receiver<(u64, Key, Option<Preview>)>,
 }
 
 impl Previews {
     pub fn new() -> Self {
         let (tx, rx) = channel();
-        Self { ready: HashMap::new(), generation: 0, tx, rx }
+        Self { ready: HashMap::new(), generation: 0, wanted: Arc::default(), tx, rx }
+    }
+
+    /// A new frame: only what it asks for is still worth building.
+    pub fn begin(&mut self) {
+        self.wanted.lock().expect("never poisoned").clear();
     }
 
     /// The preview if it is ready; otherwise start building it.
@@ -49,6 +57,7 @@ impl Previews {
         hidden: bool,
     ) -> Option<Arc<Preview>> {
         let key = (entry.path.clone(), width, height, hidden);
+        self.wanted.lock().expect("never poisoned").insert(key.clone());
         if let Some(ready) = self.ready.get(&key) {
             return ready.clone();
         }
@@ -57,8 +66,10 @@ impl Previews {
         }
         self.ready.insert(key.clone(), None);
         let (tx, entry, generation) = (self.tx.clone(), entry.clone(), self.generation);
+        let wanted = self.wanted.clone();
         scope.spawn(move |_| {
-            let preview = build(&entry, width.into(), height.into(), hidden);
+            let still = wanted.lock().expect("never poisoned").contains(&key);
+            let preview = still.then(|| build(&entry, width.into(), height.into(), hidden));
             let _ = tx.send((generation, key, preview));
         });
         None
@@ -68,9 +79,16 @@ impl Previews {
     pub fn collect(&mut self) -> bool {
         let mut any = false;
         while let Ok((generation, key, preview)) = self.rx.try_recv() {
-            if generation == self.generation {
-                self.ready.insert(key, Some(Arc::new(preview)));
-                any = true;
+            match preview {
+                Some(p) if generation == self.generation => {
+                    self.ready.insert(key, Some(Arc::new(p)));
+                    any = true;
+                }
+                // Skipped: built again if it comes back into view.
+                None if generation == self.generation => {
+                    self.ready.remove(&key);
+                }
+                _ => {}
             }
         }
         any
@@ -212,4 +230,53 @@ fn archive(entry: &Entry, width: usize, height: usize) -> Vec<String> {
         lines.push(format!("{subtle}  … {more} more{reset}"));
     }
     lines
+}
+
+/// `kind · size` lines' sizes: a folder's item count is read in the
+/// background, since one folder on a slow or protected disk (iCloud, a
+/// macOS privacy prompt, a network mount) would otherwise stall every frame.
+pub struct Summaries {
+    ready: HashMap<PathBuf, Option<String>>,
+    tx: Sender<(PathBuf, String)>,
+    rx: Receiver<(PathBuf, String)>,
+}
+
+impl Summaries {
+    pub fn new() -> Self {
+        let (tx, rx) = channel();
+        Self { ready: HashMap::new(), tx, rx }
+    }
+
+    /// The summary, or `…` while a folder is still being counted.
+    pub fn get(&mut self, entry: &Entry, hidden: bool) -> String {
+        if !entry.is_dir() {
+            return crate::view::summary(entry, hidden);
+        }
+        match self.ready.get(&entry.path) {
+            Some(Some(s)) => s.clone(),
+            Some(None) => "…".into(),
+            None => {
+                self.ready.insert(entry.path.clone(), None);
+                let (tx, entry) = (self.tx.clone(), entry.clone());
+                rayon::spawn(move || {
+                    let _ = tx.send((entry.path.clone(), crate::view::summary(&entry, hidden)));
+                });
+                "…".into()
+            }
+        }
+    }
+
+    /// Take finished counts; true if any arrived.
+    pub fn collect(&mut self) -> bool {
+        let mut any = false;
+        while let Ok((path, s)) = self.rx.try_recv() {
+            self.ready.insert(path, Some(s));
+            any = true;
+        }
+        any
+    }
+
+    pub fn clear(&mut self) {
+        self.ready.clear();
+    }
 }

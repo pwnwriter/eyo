@@ -706,12 +706,9 @@ fn border() -> String {
     ansi::fg(fade_target())
 }
 
-/// The colour things fade into: the box edges, just above the background.
+/// The box edges, just above the background.
 fn fade_target() -> u32 {
-    match theme::get().mode {
-        theme::Mode::Dark => 0x3e4452,
-        theme::Mode::Light => 0xc8ccd4,
-    }
+    theme::get().card_edge
 }
 
 fn heat(pct: f32) -> String {
@@ -1678,7 +1675,7 @@ mod tests {
 
     #[test]
     fn graphs_fill_from_the_bottom() {
-        theme::init(theme::Mode::Dark, None);
+        theme::init(theme::Mode::Dark, theme::Colors::default());
         let rows = graph(&[0.0, 50.0, 100.0], 3, 2, 100.0);
         let plain: Vec<String> = rows.iter().map(|r| strip(r)).collect();
         assert_eq!(plain, ["  █", " ██"]);

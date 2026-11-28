@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn dumps_and_squeezes() {
-        crate::ui::theme::init(crate::ui::theme::Mode::Dark, None);
+        crate::ui::theme::init(crate::ui::theme::Mode::Dark, crate::ui::theme::Colors::default());
         let mut data = b"hi\n".to_vec();
         data.extend([0u8; 13 + 48]);
         let mut out = Vec::new();

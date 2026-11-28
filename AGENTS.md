@@ -22,7 +22,7 @@ nix build                        # the flake must keep building (git add new fil
 - `history/`: the Ctrl+R picker: the command log the shell hook appends to, syncing from the shell's own history file (zsh, bash, fish) each time it opens, matching (`mod.rs`), and the inline picker (`pick.rs`).
 - `jump/`: frecent folders like zoxide: an append-only log (`mod.rs`), the inline picker (`pick.rs`), importing zoxide and z (`import.rs`).
 - `fs/`: entries, kinds, sorting, the thumbnail cache, git (`marks` for line bars, `status` for JSON), archives, `explain` for error messages.
-- `term/`: geometry, the one-round-trip probe, kitty graphics, the alternate screen, `Plain` (strips escapes for pipes), OSC 7577 `Resume`, and `input`: the file manager's own key, mouse, paste and OSC 72 parser (crossterm would turn OSC 72 into key presses).
+- `term/`: geometry, the one-round-trip probe (graphics support plus the terminal's background, text and 16 palette colours, which `ui/theme.rs` builds the theme from), `tty_path` (the real device, since macOS can't poll `/dev/tty`), kitty graphics, the alternate screen, `Plain` (strips escapes for pipes), OSC 7577 `Resume`, and `input`: the file manager's own key, mouse, paste and OSC 72 parser (crossterm would turn OSC 72 into key presses).
 - `render/`: thumbnails drawn with tiny-skia, plus syntect highlighting.
 - `ui/`: the theme and its ANSI colours, formatting, and `button`: one look for everything clickable, lit up under the pointer (every screen turns on pointer motion, 1003, and redraws only when the pointer crosses a button).
 - `view/`: grid, list, Quick Look, cat, plain and json output, plus the small tools: `tree`, `du`, `stats`, `hex`.

@@ -30,7 +30,7 @@ impl Kind {
         if meta.len() == 0 {
             return Self::Empty;
         }
-        let text = || looks_textual(&entry.path);
+        let text = || !dataless(meta) && looks_textual(&entry.path);
         match entry.extension().as_str() {
             "png" | "jpg" | "jpeg" | "jpe" | "jfif" | "gif" | "webp" | "bmp" | "tif" | "tiff"
             | "ico" | "qoi" | "tga" | "pbm" | "pgm" | "ppm" | "pnm" => Self::Image,
@@ -153,6 +153,20 @@ impl Entry {
 }
 
 /// UTF-8 without NULs in the first KiB reads as text.
+/// An iCloud file not downloaded yet: reading it would start a download
+/// and wait for it, so its kind comes from the name alone.
+#[cfg(target_os = "macos")]
+fn dataless(meta: &std::fs::Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    const SF_DATALESS: u32 = 0x4000_0000;
+    meta.st_flags() & SF_DATALESS != 0
+}
+
+#[cfg(not(target_os = "macos"))]
+fn dataless(_: &std::fs::Metadata) -> bool {
+    false
+}
+
 fn looks_textual(path: &Path) -> bool {
     let mut buf = [0u8; 1024];
     let Ok(n) = File::open(path).and_then(|mut f| f.read(&mut buf)) else { return false };

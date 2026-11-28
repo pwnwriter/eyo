@@ -14,9 +14,13 @@ pub struct Caps {
     /// The terminal can read pixels from paths we hand it.
     pub files: bool,
     pub background: Option<[u8; 3]>,
+    /// The text colour and the 16 palette colours, so eyo wears the
+    /// terminal's theme.
+    pub foreground: Option<[u8; 3]>,
+    pub palette: [Option<[u8; 3]>; 16],
 }
 
-/// One round trip: two graphics queries and a background colour query,
+/// One round trip: two graphics queries and the theme's colours,
 /// fenced by a device-attributes request every terminal answers.
 pub fn probe() -> Caps {
     query().unwrap_or_default()
@@ -28,6 +32,7 @@ fn query() -> io::Result<Caps> {
     std::fs::write(&probe_file, [0u8; 3])?;
     let file = B64.encode(probe_file.as_os_str().as_encoded_bytes());
 
+    let palette: String = (0..16).map(|i| format!("\x1b]4;{i};?\x1b\\")).collect();
     let reply = {
         let _raw = RawMode::enter(&tty)?;
         let mut io = &tty;
@@ -36,7 +41,8 @@ fn query() -> io::Result<Caps> {
             "\x1b_Gi=4031,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\
              \x1b_Gi=4032,s=1,v=1,a=q,t=t,f=24;{file}\x1b\\\
              \x1b]11;?\x1b\\\
-             \x1b[c"
+             \x1b]10;?\x1b\\\
+             {palette}\x1b[c"
         )?;
         io.flush()?;
         read_until_da1(io)?
@@ -47,7 +53,9 @@ fn query() -> io::Result<Caps> {
     Ok(Caps {
         graphics: reply.contains("i=4031;OK"),
         files: reply.contains("i=4032;OK"),
-        background: parse_osc11(&reply),
+        background: parse_osc(&reply, "]11;"),
+        foreground: parse_osc(&reply, "]10;"),
+        palette: std::array::from_fn(|i| parse_osc(&reply, &format!("]4;{i};"))),
     })
 }
 
@@ -69,9 +77,10 @@ fn da1_complete(reply: &[u8]) -> bool {
         .is_some_and(|start| reply[start..].contains(&b'c'))
 }
 
-/// `ESC ] 11 ; rgb:RRRR/GGGG/BBBB` → 8-bit channels.
-fn parse_osc11(reply: &str) -> Option<[u8; 3]> {
-    let rest = &reply[reply.find("]11;rgb:")? + 8..];
+/// `ESC ] 11 ; rgb:RRRR/GGGG/BBBB` (after `key`, like `]11;`) → 8-bit channels.
+fn parse_osc(reply: &str, key: &str) -> Option<[u8; 3]> {
+    let at = reply.find(&format!("{key}rgb:"))? + key.len() + 4;
+    let rest = &reply[at..];
     let mut channels = rest.split(['/', '\x1b', '\x07']).map(|hex| {
         let max = (1u32 << (4 * hex.len())) - 1;
         Some((u32::from_str_radix(hex, 16).ok()? * 255 / max) as u8)
@@ -108,8 +117,10 @@ mod tests {
 
     #[test]
     fn osc11() {
-        assert_eq!(parse_osc11("\x1b]11;rgb:ffff/8080/0000\x1b\\"), Some([255, 128, 0]));
-        assert_eq!(parse_osc11("\x1b]11;rgb:1e/1e/2e\x07"), Some([30, 30, 46]));
-        assert_eq!(parse_osc11("nothing"), None);
+        assert_eq!(parse_osc("\x1b]11;rgb:ffff/8080/0000\x1b\\", "]11;"), Some([255, 128, 0]));
+        assert_eq!(parse_osc("\x1b]11;rgb:1e/1e/2e\x07", "]11;"), Some([30, 30, 46]));
+        assert_eq!(parse_osc("\x1b]4;12;rgb:61/af/ef\x1b\\", "]4;12;"), Some([0x61, 0xaf, 0xef]));
+        assert_eq!(parse_osc("\x1b]4;1;rgb:61/af/ef\x1b\\", "]4;12;"), None);
+        assert_eq!(parse_osc("nothing", "]11;"), None);
     }
 }

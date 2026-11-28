@@ -2,9 +2,9 @@
 //! It is spooled to a temp file named for what its bytes look like, so
 //! highlighting, pictures, PDFs and videos all work as they do for files.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, IsTerminal, Read};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::cli::Cli;
 
@@ -119,17 +119,6 @@ fn text(head: &[u8]) -> Option<&'static str> {
         Some("diff")
     } else {
         None
-    }
-}
-
-/// Full-screen views read keys from stdin; when that is a pipe (already
-/// spooled, or meant for someone else), read them from the terminal.
-pub fn keys_from_tty() {
-    if io::stdin().is_terminal() {
-        return;
-    }
-    if let Ok(tty) = OpenOptions::new().read(true).write(true).open(Path::new("/dev/tty")) {
-        let _ = rustix::stdio::dup2_stdin(&tty);
     }
 }
 

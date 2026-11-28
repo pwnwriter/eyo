@@ -10,7 +10,6 @@ mod tabs;
 
 pub use ops::{clipboard, edit};
 
-use std::collections::HashMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -28,13 +27,13 @@ use crate::render::highlight;
 use crate::term::input::{Input, Reader};
 use crate::term::{self, Geometry, Resume, Screen};
 use crate::ui::fmt;
-use crate::view::{Ctx, summary};
+use crate::view::Ctx;
 
 pub struct Ui {
     geo: Geometry,
     images: Images,
     previews: Previews,
-    summaries: HashMap<PathBuf, String>,
+    summaries: preview::Summaries,
     per_row: usize,
     layout: Hit,
     crumbs: Vec<(u16, u16, PathBuf)>,
@@ -217,7 +216,7 @@ pub enum Hit {
 
 impl Ui {
     fn summary(&mut self, entry: &Entry, hidden: bool) -> String {
-        self.summaries.entry(entry.path.clone()).or_insert_with(|| summary(entry, hidden)).clone()
+        self.summaries.get(entry, hidden)
     }
 
     fn crumb_at(&self, row: u16, col: u16) -> Option<PathBuf> {
@@ -291,7 +290,7 @@ pub fn run(
         geo: Geometry::detect(),
         images: Images::new(),
         previews: Previews::new(),
-        summaries: HashMap::new(),
+        summaries: preview::Summaries::new(),
         opening: None,
         per_row: 1,
         layout: Hit::None,
@@ -389,7 +388,7 @@ pub fn run(
                 let images = ui.images.collect();
                 let opened = ui.opened(tabs.current());
                 let moved = ui.flush_dnd(tabs.current(), &mut screen)?;
-                if ui.previews.collect() | images | opened | moved {
+                if ui.previews.collect() | ui.summaries.collect() | images | opened | moved {
                     break;
                 }
             }
@@ -881,7 +880,7 @@ mod tests {
             geo: Geometry { cols: 100, rows: 30, cell_w: 10, cell_h: 20 },
             images: Images::new(),
             previews: Previews::new(),
-            summaries: HashMap::new(),
+            summaries: preview::Summaries::new(),
             opening: None,
             dnd: Dnd::default(),
             pressed: None,

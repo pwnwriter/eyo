@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 
 use crate::fs::Entry;
 use crate::term::kitty;
@@ -19,8 +20,11 @@ pub struct Images {
     ready: HashMap<Key, Option<Pixels>>,
     shown: HashMap<(u16, u16), Shown>,
     next_id: u32,
-    tx: Sender<(Key, Pixels)>,
-    rx: Receiver<(Key, Pixels)>,
+    /// What the last frame asked for: a render still queued when the cursor
+    /// has moved on is skipped, so a held key never piles up work.
+    wanted: Arc<Mutex<HashSet<Key>>>,
+    tx: Sender<(Key, Option<Pixels>)>,
+    rx: Receiver<(Key, Option<Pixels>)>,
 }
 
 pub struct Placement {
@@ -40,7 +44,13 @@ struct Shown {
 impl Images {
     pub fn new() -> Self {
         let (tx, rx) = channel();
-        Self { ready: HashMap::new(), shown: HashMap::new(), next_id: 1, tx, rx }
+        let wanted = Arc::default();
+        Self { ready: HashMap::new(), shown: HashMap::new(), next_id: 1, wanted, tx, rx }
+    }
+
+    /// A new frame: only what it asks for is still worth rendering.
+    pub fn begin(&mut self) {
+        self.wanted.lock().expect("never poisoned").clear();
     }
 
     /// Queue a render if needed; `Some` once the thumbnail is ready.
@@ -52,6 +62,7 @@ impl Images {
         px: (u32, u32),
     ) -> Option<Key> {
         let key = (entry.path.clone(), px);
+        self.wanted.lock().expect("never poisoned").insert(key.clone());
         match self.ready.get(&key) {
             Some(Some(_)) => Some(key),
             Some(None) => None,
@@ -63,9 +74,10 @@ impl Images {
                     self.ready.retain(|k, p| p.is_none() || keep.contains(k));
                 }
                 self.ready.insert(key.clone(), None);
-                let (tx, entry) = (self.tx.clone(), entry.clone());
+                let (tx, entry, wanted) = (self.tx.clone(), entry.clone(), self.wanted.clone());
                 scope.spawn(move |_| {
-                    let _ = tx.send((key, thumbs.get(&entry, px)));
+                    let still = wanted.lock().expect("never poisoned").contains(&key);
+                    let _ = tx.send((key, still.then(|| thumbs.get(&entry, px))));
                 });
                 None
             }
@@ -76,8 +88,16 @@ impl Images {
     pub fn collect(&mut self) -> bool {
         let mut any = false;
         while let Ok((key, pixels)) = self.rx.try_recv() {
-            self.ready.insert(key, Some(pixels));
-            any = true;
+            match pixels {
+                Some(pixels) => {
+                    self.ready.insert(key, Some(pixels));
+                    any = true;
+                }
+                // Skipped: asked for again if it comes back into view.
+                None => {
+                    self.ready.remove(&key);
+                }
+            }
         }
         any
     }

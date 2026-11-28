@@ -1,7 +1,7 @@
 //! `zi`: pick a folder from a small list drawn under the prompt, like fzf
 //! but inline, ranked by frecency, filtering as you type.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Write};
 
 use crossterm::event::{
@@ -28,7 +28,7 @@ const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1003l\x1b[?1000l";
 
 impl Drop for Raw {
     fn drop(&mut self) {
-        if let Ok(mut tty) = OpenOptions::new().write(true).open("/dev/tty") {
+        if let Ok(mut tty) = crate::term::open_tty() {
             let _ = tty.write_all(MOUSE_OFF.as_bytes());
         }
         let _ = terminal::disable_raw_mode();
@@ -43,7 +43,8 @@ pub fn run(dirs: &[Dir], query: &[String], now: u64) -> io::Result<Option<String
         .filter(|d| d.rank > 0.0 && Some(d.path) != here.as_deref() && super::exists(d.path))
         .copied()
         .collect();
-    let mut tty = OpenOptions::new().read(true).write(true).open("/dev/tty")?;
+    crate::term::attach_stdin();
+    let mut tty = crate::term::open_tty()?;
     let _raw = Raw::enter()?;
     let (cols, rows) = terminal::size()?;
     let height = usize::from(rows / 2).clamp(4, 14).min(usize::from(rows));

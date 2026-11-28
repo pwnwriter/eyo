@@ -8,6 +8,7 @@ mod screen;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::fd::AsFd;
+use std::os::unix::ffi::OsStrExt;
 
 use rustix::termios;
 
@@ -56,8 +57,43 @@ impl Geometry {
     }
 }
 
+/// The terminal's own device, such as `/dev/ttys003`, rather than the `/dev/tty`
+/// alias: macOS's poll and kqueue refuse the alias, so keys read from it
+/// never arrive (the Ctrl+R widget hands us exactly that).
+pub fn tty_path() -> std::path::PathBuf {
+    let real = |fd: std::os::fd::BorrowedFd<'_>| {
+        let name = termios::ttyname(fd, Vec::new()).ok()?;
+        let name = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(name.as_bytes()));
+        (name != std::path::Path::new("/dev/tty")).then_some(name)
+    };
+    real(io::stderr().as_fd())
+        .or_else(|| real(io::stdin().as_fd()))
+        .or_else(|| real(io::stdout().as_fd()))
+        .unwrap_or_else(|| "/dev/tty".into())
+}
+
+/// The terminal, opened for reading and writing.
+pub fn open_tty() -> io::Result<File> {
+    OpenOptions::new().read(true).write(true).open(tty_path())
+}
+
 fn tty() -> Option<File> {
-    OpenOptions::new().read(true).write(true).open("/dev/tty").ok()
+    open_tty().ok()
+}
+
+/// Read keys from the terminal itself when stdin is a pipe or the `/dev/tty`
+/// alias, so waiting for them works everywhere.
+pub fn attach_stdin() {
+    use std::io::IsTerminal;
+    let path = tty_path();
+    let alias =
+        termios::ttyname(io::stdin(), Vec::new()).is_ok_and(|n| n.as_bytes() == b"/dev/tty");
+    if io::stdin().is_terminal() && !alias {
+        return;
+    }
+    if let Ok(tty) = OpenOptions::new().read(true).write(true).open(path) {
+        let _ = rustix::stdio::dup2_stdin(&tty);
+    }
 }
 
 /// Whether there is a terminal to draw on, even with stdout captured.

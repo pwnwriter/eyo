@@ -68,6 +68,8 @@ pub fn frame<'s>(
     if tabs.len() > 1 {
         tab_bar(out, tabs, ui, w)?;
     }
+    ui.images.begin();
+    ui.previews.begin();
     let state = tabs.current();
     toolbar(out, state, ui, w)?;
     match state.pane {

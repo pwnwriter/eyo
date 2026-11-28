@@ -15,7 +15,7 @@ pub struct Screen {
 
 impl Screen {
     pub fn enter() -> io::Result<Self> {
-        crate::stdin::keys_from_tty();
+        super::attach_stdin();
         terminal::enable_raw_mode()?;
         let mut out = BufWriter::with_capacity(1 << 16, io::stdout());
         out.write_all(ON)?;
