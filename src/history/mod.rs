@@ -283,11 +283,14 @@ fn read_from(file: &Path, from: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// The shell's history file: `$HISTFILE` when the shell passes it (it is
-/// rarely exported), else the newest of the usual places.
+/// The shell's history file: `$EYO_HISTFILE` (the Nix modules set it), or
+/// `$HISTFILE` when the shell passes it (it is rarely exported), else the
+/// newest of the usual places.
 fn histfile() -> Option<PathBuf> {
-    if let Some(f) = std::env::var_os("HISTFILE").map(PathBuf::from).filter(|f| f.is_file()) {
-        return Some(f);
+    for var in ["EYO_HISTFILE", "HISTFILE"] {
+        if let Some(f) = std::env::var_os(var).map(PathBuf::from).filter(|f| f.is_file()) {
+            return Some(f);
+        }
     }
     let home = std::env::home_dir()?;
     let env = |k: &str| std::env::var_os(k).map(PathBuf::from);

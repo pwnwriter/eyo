@@ -192,7 +192,8 @@ Silicon, Intel). The `-musl` builds are fully static and run on any Linux, but a
     envHook = true;       # replaces direnv
     jumpCommand = "z";    # replaces zoxide
     cdFunction = "l";
-    history = true;       # replaces fzf's Ctrl+R
+    history = true;       # replaces fzf's Ctrl+R (loads after fzf, so the key is eyo's)
+    # historyFile = "$HOME/.zsh_history";  # defaults to programs.zsh.history.path
     lsAliases = false;
     agentSkill = false;
   };

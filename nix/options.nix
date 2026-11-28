@@ -43,8 +43,8 @@ in
       default = true;
       description = ''
         Record each command with where it ran, whether it worked and how long
-        it took, and put eyo's history picker on Ctrl+R (in place of fzf's;
-        whichever loads last owns the key).
+        it took, and put eyo's history picker on Ctrl+R, in place of fzf's
+        (the Home Manager module loads after fzf, so the key is eyo's).
       '';
     };
 

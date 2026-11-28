@@ -460,6 +460,7 @@ pub fn schema() -> Value {
             "EYO_ENV": "set by the shell hook: what .envrc is loaded",
             "EYO_JUMP_EXCLUDE": "colon-separated folders never counted by jump; `dir/*` excludes a subtree (default: $HOME)",
             "EYO_DATA_DIR": "where the jump database, history and .envrc approvals live (default: $XDG_DATA_HOME/eyo)",
+            "EYO_HISTFILE": "the shell history file the Ctrl+R picker reads new commands from (default: $HISTFILE, else the newest of the usual places)",
             "EYO_DND_LOG": "eyo open: append every drag-and-drop message to this file, to debug a terminal",
         },
     })

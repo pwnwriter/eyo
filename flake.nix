@@ -69,8 +69,6 @@
               ];
             };
             cargoLock.lockFile = ./Cargo.lock;
-            # build.rs links without PIE for faster startup; keep the wrapper from undoing it.
-            hardeningDisable = [ "pie" ];
             nativeBuildInputs = [
               pkgs.makeWrapper
               pkgs.pkg-config
