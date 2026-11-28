@@ -99,6 +99,9 @@
         packages = {
           default = eyo;
           minimal = build { };
+          # The release binary for this system, nothing compiled; what the
+          # modules install by default.
+          bin = pkgs.callPackage ./nix/bin.nix { };
         };
 
         apps.default = flake-utils.lib.mkApp { drv = eyo; };

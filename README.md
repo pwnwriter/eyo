@@ -203,7 +203,7 @@ Silicon, Intel). The `-musl` builds are fully static and run on any Linux, but a
 }
 ```
 
-Also `nixosModules.default` and `overlays.default`. The `minimal` package skips poppler and ffmpeg (57 MB vs 365 MB).
+The modules install `packages.bin`, the prebuilt release binary for your system (16 MB, nothing to compile); set `package = eyo.packages.${system}.default` to build from source. Also `nixosModules.default` and `overlays.default`. The source `minimal` package skips poppler and ffmpeg (57 MB vs 365 MB).
 
 </details>
 

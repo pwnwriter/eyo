@@ -11,7 +11,7 @@ let
   cfg = config.programs.eyo;
   shared = import ./options.nix {
     inherit lib pkgs;
-    package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+    package = self.packages.${pkgs.stdenv.hostPlatform.system}.bin;
   };
 in
 {

@@ -85,3 +85,43 @@ jobs:
         with:
           files: eyo-*
           generate_release_notes: true
+
+  # Point the flake's prebuilt package (nix/bin.nix) at this release, so
+  # `nix flake update eyo` installs it without compiling.
+  nix:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+
+      - name: Write nix/release.json
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          hash() { cut -d' ' -f1 "dist/eyo-${GITHUB_REF_NAME}-$1.tar.gz.sha256"; }
+          cat > nix/release.json <<JSON
+          {
+            "version": "$version",
+            "sha256": {
+              "x86_64-linux": "$(hash x86_64-unknown-linux-musl)",
+              "aarch64-linux": "$(hash aarch64-unknown-linux-musl)",
+              "aarch64-darwin": "$(hash aarch64-apple-darwin)",
+              "x86_64-darwin": "$(hash x86_64-apple-darwin)"
+            }
+          }
+          JSON
+          sed -i 's/^          //' nix/release.json
+
+      - name: Commit
+        run: |
+          git diff --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore(nix): prebuilt binaries for ${GITHUB_REF_NAME}"
+          git push origin HEAD:main

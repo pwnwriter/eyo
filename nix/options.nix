@@ -15,8 +15,8 @@ in
     package = mkOption {
       type = types.package;
       default = package;
-      defaultText = lib.literalExpression "eyo.packages.\${system}.default";
-      description = "The eyo package.";
+      defaultText = lib.literalExpression "eyo.packages.\${system}.bin";
+      description = "The eyo package: the prebuilt release binary by default; `eyo.packages.\${system}.default` builds from source.";
     };
 
     envHook = mkOption {

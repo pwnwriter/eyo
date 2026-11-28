@@ -12,6 +12,7 @@ nix build                        # the flake must keep building (git add new fil
 ## Layout
 
 - `main.rs` dispatches to `app::run`, which runs a subcommand or, by default, probes the terminal once and picks a view.
+- `nix/`: the Home Manager and NixOS modules, and `bin.nix`, the prebuilt release package they install by default; the release workflow rewrites `release.json` with each tag's hashes.
 - `build.rs`: links release builds without PIE, so startup has nothing to relocate.
 - `cli.rs`: the default `ls` flags and the subcommands (clap derive), and `schema()` behind `eyo schema`. Keep `schema()` in sync when adding commands, JSON fields or environment variables.
 - `init.rs`: `eyo init <shell>`: one hook (env loading plus jump visits), history recording, the Ctrl+R binding, and the `z`, `zi` and cd-on-exit functions.
