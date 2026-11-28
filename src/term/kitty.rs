@@ -84,6 +84,28 @@ pub fn temp_path(tag: &str) -> PathBuf {
     TEMP_DIR.join(format!("eyo-tty-graphics-protocol-{}-{tag}-{n}.png", std::process::id()))
 }
 
+/// One video frame of raw RGB under `id`, at the cursor, scaled into `cells`:
+/// a temp file the terminal reads and deletes when it shares our disk,
+/// else zlib-packed over the tty.
+pub fn frame(
+    out: &mut impl Write,
+    id: u32,
+    rgb: &[u8],
+    (w, h): (u32, u32),
+    (cols, rows): (u16, u16),
+    local: bool,
+) -> io::Result<()> {
+    let keys = format!("a=T,f=24,s={w},v={h},i={id},p=1,c={cols},r={rows},q=2");
+    if local {
+        let path = temp_path("frame");
+        std::fs::write(&path, rgb)?;
+        return send(out, &keys, Source::TempFile(&path));
+    }
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    z.write_all(rgb)?;
+    send(out, &format!("{keys},o=z"), Source::Inline(&z.finish()?))
+}
+
 /// Send pixels under `id` without showing them; `put` places them later.
 pub fn upload(out: &mut impl Write, id: u32, src: Source) -> io::Result<()> {
     send(out, &format!("a=t,f=100,i={id},q=2"), src)

@@ -38,12 +38,7 @@ static PDFINFO: LazyLock<Option<PathBuf>> = LazyLock::new(|| which("pdfinfo"));
 
 /// Whether `entry` can be shown here instead of in another app.
 pub fn shows(entry: &Entry, medium: Medium) -> bool {
-    medium != Medium::Off
-        && match entry.kind() {
-            Kind::Image => true,
-            Kind::Pdf => PDFTOPPM.is_some(),
-            _ => false,
-        }
+    medium != Medium::Off && matches!(entry.kind(), Kind::Image | Kind::Pdf)
 }
 
 /// Show `entries[start]`, with the rest a key away.
@@ -1010,9 +1005,12 @@ fn centre(out: &mut Vec<u8>, row: u16, a: Area, text: &str) -> io::Result<()> {
     write!(out, "\x1b[{row};{}H{text}", a.left + a.cols.saturating_sub(w) / 2)
 }
 
-/// One page as a PNG `width` pixels wide.
+/// One page as a PNG `width` pixels wide: poppler when it is there, else
+/// eyo's own renderer.
 fn render_page(path: &Path, page: usize, width: u32) -> Option<Vec<u8>> {
-    let tool = PDFTOPPM.as_ref()?;
+    let Some(tool) = PDFTOPPM.as_ref() else {
+        return crate::render::pdf::page(path, page, width);
+    };
     static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let stem = std::env::temp_dir().join(format!("eyo-page-{}-{n}", std::process::id()));
@@ -1048,7 +1046,7 @@ fn pages(path: &Path) -> Vec<(f32, f32)> {
         let pages = page_sizes(&String::from_utf8_lossy(&out.stdout));
         (!pages.is_empty()).then_some(pages)
     });
-    listed.unwrap_or_else(|| {
+    listed.or_else(|| crate::render::pdf::sizes(path)).unwrap_or_else(|| {
         let bytes = std::fs::read(path).unwrap_or_default();
         let n = count_pages(&bytes).max(1);
         vec![(612.0, 792.0); n]

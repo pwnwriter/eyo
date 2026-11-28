@@ -585,6 +585,15 @@ fn activate(state: &mut State, ui: &mut Ui, screen: &mut Screen) -> io::Result<(
         crate::media::run(screen, &all, start, ui.medium)?;
         ui.interact(screen, true)?;
         return refresh(state, ui, screen);
+    } else if entry.kind() == Kind::Video && crate::video::plays(ui.medium) {
+        ui.interact(screen, false)?;
+        ui.images.hide(&mut screen.out)?;
+        let played = crate::video::run(screen, &entry.path, ui.medium);
+        ui.interact(screen, true)?;
+        if let Err(e) = played {
+            state.message = Some(format!("{}: {e}", entry.name));
+        }
+        return refresh(state, ui, screen);
     } else {
         ops::open(&entry.path).map(|()| state.message = Some(format!("Opened {}", entry.name)))
     };

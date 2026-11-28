@@ -47,11 +47,15 @@ pub fn groups(
     if let Layout::Plain = layout {
         return plain::groups(out, &groups, ctx);
     }
+    // Like ls: a heading only when several folders are listed.
+    let many = groups.len() > 1;
     for (i, group) in groups.into_iter().enumerate() {
         if i > 0 {
             writeln!(out)?;
         }
-        header(out, &group)?;
+        if many {
+            header(out, &group)?;
+        }
         let sections = if by_kind { sections(group.entries) } else { vec![("", group.entries)] };
         for (label, entries) in &sections {
             if !label.is_empty() {

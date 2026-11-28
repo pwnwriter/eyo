@@ -16,7 +16,8 @@ nix build                        # the flake must keep building (git add new fil
 - `cli.rs`: the default `ls` flags and the subcommands (clap derive), and `schema()` behind `eyo schema`. Keep `schema()` in sync when adding commands, JSON fields or environment variables.
 - `init.rs`: `eyo init <shell>`: one hook (env loading plus jump visits), history recording, the Ctrl+R binding, and the `z`, `zi` and cd-on-exit functions.
 - `ports/`: `eyo ports`: sockets and processes from `/proc` (or `lsof` and `ps`) in `sys.rs`, merging and the list, JSON and kill output in `mod.rs`, the live btop-style view in `screen.rs`.
-- `media.rs`: pictures and PDFs full screen inside the terminal (`eyo open` hands them here): background renders, kitty placements cropped per page, a dock on phones.
+- `media.rs`: pictures and PDFs full screen inside the terminal (`eyo open` hands them here): background renders, kitty placements cropped per page, a dock on phones. PDFs go through poppler when it is installed, else `render/pdf.rs` (hayro, pure Rust).
+- `video.rs`: videos in the terminal: ffmpeg decodes frames scaled to fit, sent as raw pixels under two alternating image ids; late frames are dropped; ffplay plays the sound.
 - `history/`: the Ctrl+R picker: the command log the shell hook appends to, syncing from the shell's own history file (zsh, bash, fish) each time it opens, matching (`mod.rs`), and the inline picker (`pick.rs`).
 - `jump/`: frecent folders like zoxide: an append-only log (`mod.rs`), the inline picker (`pick.rs`), importing zoxide and z (`import.rs`).
 - `fs/`: entries, kinds, sorting, the thumbnail cache, git (`marks` for line bars, `status` for JSON), archives, `explain` for error messages.

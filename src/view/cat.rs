@@ -34,6 +34,19 @@ pub fn paths(paths: &[PathBuf], ctx: &Ctx, paging: Paging) -> io::Result<bool> {
         return Ok(ok);
     }
 
+    // One video or PDF: played or read full screen right here, as in `eyo open`.
+    if let [entry] = entries.as_slice() {
+        let medium = ctx.thumbs.medium;
+        if entry.kind() == Kind::Video && crate::video::plays(medium) {
+            crate::video::run(&mut crate::term::Screen::enter()?, &entry.path, medium)?;
+            return Ok(ok);
+        }
+        if entry.kind() == Kind::Pdf && crate::media::shows(entry, medium) {
+            crate::media::run(&mut crate::term::Screen::enter()?, &entries, 0, medium)?;
+            return Ok(ok);
+        }
+    }
+
     if entries.iter().all(is_text) {
         let rows = usize::from(ctx.geo.rows);
         let lines: usize =

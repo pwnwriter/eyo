@@ -2,6 +2,7 @@ mod draw;
 mod glyph;
 pub mod highlight;
 mod minimap;
+pub mod pdf;
 mod raster;
 pub mod syntax;
 mod tile;

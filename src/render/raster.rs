@@ -17,8 +17,13 @@ pub fn image(canvas: &mut Pixmap, area: Rect, path: &Path) -> Result<()> {
 }
 
 pub fn pdf(canvas: &mut Pixmap, area: Rect, path: &Path) -> Result<()> {
-    let tool = PDFTOPPM.as_ref().context("pdftoppm not installed")?;
     let size = area.width().max(area.height()).ceil() as u32 * 2;
+    // Without poppler, eyo draws the page itself.
+    let Some(tool) = PDFTOPPM.as_ref() else {
+        let png = super::pdf::page(path, 1, size).context("unreadable PDF")?;
+        let reader = ImageReader::new(Cursor::new(png)).with_guessed_format()?;
+        return paint(canvas, area, decode(reader)?, Frame::Page);
+    };
     // Some pdftoppm versions take `-` as a file name when given -singlefile,
     // and would drop a `-.png` wherever eyo runs, so render to a private file.
     static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

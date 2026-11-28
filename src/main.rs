@@ -11,6 +11,7 @@ mod render;
 mod term;
 mod tui;
 mod ui;
+mod video;
 mod view;
 mod viewer;
 

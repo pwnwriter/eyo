@@ -1,6 +1,6 @@
 [package]
 name = "eyo"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.100"
 description = "ls with previews — a Finder-like grid for terminals speaking the kitty graphics protocol"
@@ -32,6 +32,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 clap_complete = "4.6.12"
 ignore = "0.4.35"
+hayro = "0.9"
 
 # musl's allocator is slow under rayon; the static Linux build uses mimalloc.
 [target.'cfg(target_env = "musl")'.dependencies]

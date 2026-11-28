@@ -64,7 +64,7 @@ eval "$(eyo init zsh)"      # bash: eyo init bash · fish: eyo init fish | sourc
 </p>
 
 - **Four views**: Icons, List, Columns and Gallery, with a Finder-style preview and info panel.
-- **Pictures and PDFs full screen**, inside the terminal: flip through photos, scroll PDFs like a web page, zoom.
+- **Pictures, PDFs and videos full screen**, inside the terminal: flip through photos, scroll PDFs like a web page, play videos with sound and a seek bar (needs ffmpeg).
 - **Archives are folders**: browse a zip or tarball with thumbnails, `e` to extract.
 - **Drag and drop**, even over SSH: drag a file from a server onto your desktop or an AI chat.
 - **Mouse everywhere**: every button lights up under the pointer, and the pickers take clicks and the wheel.
@@ -87,6 +87,8 @@ eval "$(eyo init zsh)"      # bash: eyo init bash · fish: eyo init fish | sourc
 
 **Full-screen pictures and PDFs:** `←` `→` next file · `j` `k` `Space` scroll · `J` `K` page · `+` `-` `w` `z` zoom ·
 `o` open in app · `q` back
+
+**Videos:** `Space` play or pause · `←` `→` 5 s · `↑` `↓` 30 s · `0`…`9` jump · `m` sound · click the bar to seek
 
 </details>
 
