@@ -20,8 +20,8 @@ use crossterm::event::{
 use crate::fs::{Entry, Kind};
 use crate::term::{Geometry, Screen, kitty};
 use crate::ui::button::{self, Look};
+use crate::ui::fmt;
 use crate::ui::theme::{self, ansi};
-use crate::ui::{fmt, motion};
 use crate::view::{Medium, Pixels, Thumbs};
 
 /// Pages rendered at once.
@@ -31,7 +31,6 @@ const GAP: usize = 1;
 const NOTICE: Duration = Duration::from_secs(2);
 /// A picture at a size in pixels.
 type Key = (PathBuf, (u32, u32));
-const SPIN: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 static PDFTOPPM: LazyLock<Option<PathBuf>> = LazyLock::new(|| which("pdftoppm"));
 static PDFINFO: LazyLock<Option<PathBuf>> = LazyLock::new(|| which("pdfinfo"));
@@ -132,7 +131,6 @@ struct Viewer<'a> {
     press: Option<(u16, u16, bool)>,
     next_id: u32,
     clear: bool,
-    born: Instant,
 }
 
 /// A PDF being read.
@@ -141,11 +139,10 @@ struct Doc {
     /// Each page's width and height, in points.
     pages: Vec<(f32, f32)>,
     zoom: f32,
-    /// Rows scrolled, as drawn and as wanted; they meet as the scroll glides.
+    /// Rows scrolled, as drawn and as wanted; the next frame catches up.
     shown: f32,
     target: f32,
     pan: u32,
-    last: Instant,
     pngs: HashMap<usize, (u32, Vec<u8>)>,
     pending: HashSet<(usize, u32)>,
     failed: HashSet<(usize, u32)>,
@@ -171,7 +168,6 @@ impl Doc {
             shown: 0.0,
             target: 0.0,
             pan: 0,
-            last: Instant::now(),
             pngs: HashMap::new(),
             pending: HashSet::new(),
             failed: HashSet::new(),
@@ -231,16 +227,10 @@ impl Doc {
     }
 
     fn step(&mut self) -> bool {
-        let now = Instant::now();
-        let k = motion::glide(now.duration_since(self.last), 18.0);
-        self.last = now;
         if !self.gliding() {
             return false;
         }
-        self.shown += (self.target - self.shown) * k;
-        if (self.target - self.shown).abs() < 0.3 {
-            self.shown = self.target;
-        }
+        self.shown = self.target;
         true
     }
 }
@@ -264,7 +254,6 @@ impl<'a> Viewer<'a> {
             press: None,
             next_id: 0x2000_0000,
             clear: false,
-            born: Instant::now(),
         };
         viewer.load();
         viewer
@@ -307,7 +296,7 @@ impl<'a> Viewer<'a> {
                 || self.notice.as_ref().is_some_and(|(_, at)| at.elapsed() < NOTICE);
             let waiting = self.loading();
             let wait = if busy {
-                motion::FRAME
+                Duration::from_millis(100)
             } else if waiting {
                 Duration::from_millis(80)
             } else {
@@ -652,7 +641,7 @@ impl<'a> Viewer<'a> {
         let doc = self.doc.is_some();
         let notice = self.notice.as_ref().filter(|(_, at)| at.elapsed() < NOTICE);
         let detail = match notice {
-            Some((text, at)) => format!("{}{}{reset}", ansi::accent(), motion::typed(text, *at)),
+            Some((text, _)) => format!("{}{text}{reset}", ansi::accent()),
             None => format!("{subtle}{detail}{reset}"),
         };
         let cols = geo.cols;
@@ -822,7 +811,7 @@ impl<'a> Viewer<'a> {
                 centre(out, mid, a, &format!("{}{text}{}", ansi::subtle(), ansi::RESET))?;
             }
             _ => {
-                let text = format!("{} Loading", self.spinner());
+                let text = "Loading…";
                 centre(out, mid, a, &format!("{}{text}{}", ansi::subtle(), ansi::RESET))?;
             }
         }
@@ -835,13 +824,8 @@ impl<'a> Viewer<'a> {
         })
     }
 
-    fn spinner(&self) -> char {
-        SPIN[(self.born.elapsed().as_millis() / 80) as usize % SPIN.len()]
-    }
-
     /// The pages in view, rendered or on their way; returns the footer text.
     fn pdf(&mut self, out: &mut Vec<u8>, a: Area, geo: Geometry) -> io::Result<String> {
-        let spin = self.spinner();
         let Some(doc) = self.doc.as_mut() else { return Ok(String::new()) };
         let lay = doc.layout(a, geo);
         let width = lay.width;
@@ -926,7 +910,7 @@ impl<'a> Viewer<'a> {
                     let label = if failed {
                         format!("page {} couldn't be drawn", i + 1)
                     } else {
-                        format!("{spin} page {}", i + 1)
+                        format!("page {}…", i + 1)
                     };
                     let mid = (top + rows / 2).clamp(first, last - 1);
                     let lw = label.chars().count() as u16;

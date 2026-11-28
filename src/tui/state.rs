@@ -241,11 +241,6 @@ impl State {
         self.visible.len()
     }
 
-    /// Everything in the folder, filtered or not.
-    pub fn all(&self) -> &[Entry] {
-        &self.entries
-    }
-
     pub fn current(&self) -> Option<&Entry> {
         // `get` twice: while entries are being replaced, `visible` may still
         // point into the old list.

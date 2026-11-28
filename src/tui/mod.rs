@@ -3,7 +3,6 @@ mod dnd;
 mod draw;
 mod images;
 mod keys;
-mod motion;
 pub(crate) mod ops;
 mod preview;
 mod state;
@@ -54,7 +53,6 @@ pub struct Ui {
     selecting: bool,
     /// The parent folder's listing for the Columns view.
     parent: Option<(PathBuf, bool, Vec<Entry>)>,
-    motion: motion::Motion,
     /// How pictures reach the terminal, for the full-screen viewer.
     medium: crate::view::Medium,
     /// Where the pointer is (0-based row, col): buttons under it light up.
@@ -306,7 +304,6 @@ pub fn run(
         tab_row: 1,
         selecting: false,
         parent: None,
-        motion: motion::Motion::default(),
         medium: ctx.thumbs.medium,
         hover: None,
     };
@@ -393,10 +390,6 @@ pub fn run(
                 let opened = ui.opened(tabs.current());
                 let moved = ui.flush_dnd(tabs.current(), &mut screen)?;
                 if ui.previews.collect() | images | opened | moved {
-                    break;
-                }
-                // Something on screen is still moving.
-                if ui.motion.busy() {
                     break;
                 }
             }
@@ -897,7 +890,6 @@ mod tests {
             tab_row: draw::BAR,
             selecting: false,
             parent: None,
-            motion: motion::Motion::default(),
             medium: crate::view::Medium::Off,
             hover: None,
             per_row: 4,

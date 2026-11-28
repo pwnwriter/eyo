@@ -2,7 +2,6 @@
 //! program with its CPU and memory over time. Every action is a key and a
 //! button, so it works with a mouse or a thumb as well.
 
-use std::collections::HashMap;
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
@@ -11,7 +10,7 @@ use crossterm::event::{
 };
 use unicode_width::UnicodeWidthStr;
 
-use super::anim::{self, Anim, ease, progress};
+use super::live::{Live, Stopping};
 use super::sys::{self, Proto, State};
 use super::{Key, Port, Sig, Watch, age, alive, signal};
 use crate::fs;
@@ -146,7 +145,7 @@ struct App {
     /// First screen row of the table body and how many rows it shows.
     table: (u16, u16),
     last_click: Option<(usize, Instant)>,
-    anim: Anim,
+    live: Live,
 }
 
 pub fn run(only: &[u16], ctx: &Ctx) -> io::Result<()> {
@@ -171,10 +170,10 @@ pub fn run(only: &[u16], ctx: &Ctx) -> io::Result<()> {
         hover: None,
         table: (0, 0),
         last_click: None,
-        anim: Anim::new(),
+        live: Live::default(),
     };
     app.arrange();
-    app.anim.intro(&app.rows);
+    app.live.update(&app.watch);
     let mut screen = Screen::enter()?;
     let mut input = Reader::new();
     let mut next = Instant::now() + app.every;
@@ -191,8 +190,8 @@ pub fn run(only: &[u16], ctx: &Ctx) -> io::Result<()> {
         draw = true;
 
         let mut wait = next.saturating_duration_since(Instant::now());
-        if app.anim.busy() {
-            wait = wait.min(anim::FRAME);
+        if app.live.busy() {
+            wait = wait.min(Duration::from_millis(100));
         }
         if input.poll(wait)? {
             // A moving pointer only redraws when it crosses a button.
@@ -234,7 +233,7 @@ pub fn run(only: &[u16], ctx: &Ctx) -> io::Result<()> {
                     return Ok(());
                 }
             }
-            draw = !idle || app.anim.busy();
+            draw = !idle || app.live.busy();
         }
         // Due even while the pointer keeps moving.
         if Instant::now() >= next {
@@ -270,28 +269,22 @@ impl App {
         button::style(look, button::over(self.hover, row, from, to))
     }
 
-    /// Look again, noting which ports opened and closed.
+    /// Look again.
     fn reload(&mut self) {
-        let before = self.watch.ports.clone();
-        let names: HashMap<u32, String> =
-            self.watch.look.procs.values().map(|p| (p.pid, p.name.clone())).collect();
         self.watch.refresh();
-        self.anim.changed(&before, &names, &self.watch.ports);
+        self.live.update(&self.watch);
         self.arrange();
     }
 
-    /// One frame of motion, and the check on a program being stopped.
+    /// The check on a program being stopped.
     fn tick(&mut self) {
-        if self.anim.step(&self.watch) {
-            self.arrange();
-        }
-        let Some(s) = &self.anim.stopping else { return };
+        let Some(s) = &self.live.stopping else { return };
         if !alive(s.pid) {
-            let s = self.anim.stopping.take().expect("checked above");
+            let s = self.live.stopping.take().expect("checked above");
             self.reload();
             self.say(format!("✓ {} {}", s.sig.verb(), s.what));
         } else if s.since.elapsed() > Duration::from_secs(5) {
-            let s = self.anim.stopping.take().expect("checked above");
+            let s = self.live.stopping.take().expect("checked above");
             match s.sig {
                 Sig::Stop => self.say(format!("{} is still running: X force-kills it", s.what)),
                 _ => self.say(format!("{} won't exit", s.what)),
@@ -324,22 +317,6 @@ impl App {
         if self.reverse {
             rows.reverse();
         }
-        // Closed ports stay a moment where they were, fading out.
-        for g in &self.anim.ghosts {
-            let p = &g.port;
-            let shown = (self.only.is_empty() || self.only.contains(&p.port))
-                && self.proto.is_none_or(|proto| p.proto == proto)
-                && (needle.is_empty() || format!(":{} {}", p.port, g.name).contains(&needle));
-            if shown && !rows.iter().any(|r| r.key() == p.key()) {
-                let at = self
-                    .rows
-                    .iter()
-                    .position(|r| r.key() == p.key())
-                    .unwrap_or(rows.len())
-                    .min(rows.len());
-                rows.insert(at, p.clone());
-            }
-        }
         self.rows = rows;
         if let Some(key) = self.chosen
             && let Some(i) = self.rows.iter().position(|p| p.key() == key)
@@ -364,9 +341,6 @@ impl App {
     fn move_to(&mut self, i: isize) {
         let last = self.rows.len().saturating_sub(1) as isize;
         let to = i.clamp(0, last.max(0)) as usize;
-        if to != self.cursor {
-            self.anim.trail = Some((self.cursor, Instant::now()));
-        }
         self.cursor = to;
         self.chosen = self.rows.get(self.cursor).map(Port::key);
     }
@@ -533,7 +507,6 @@ impl App {
             }
             Act::Inspect => {
                 if let Some(pid) = pid {
-                    self.anim.tab = None;
                     self.inspect = Some(Inspect {
                         pid,
                         tab: Tab::Overview,
@@ -595,11 +568,11 @@ impl App {
 
     fn send(&mut self, sig: Sig, pid: u32, what: &str) {
         match signal(pid, sig) {
-            // Stopping takes a moment: a spinner runs until it has exited.
+            // Stopping takes a moment: it says so until the program has exited.
             Ok(()) if matches!(sig, Sig::Stop | Sig::Kill) => {
                 self.message = None;
                 let what = what.to_owned();
-                self.anim.stopping = Some(anim::Stopping { pid, what, sig, since: Instant::now() });
+                self.live.stopping = Some(Stopping { pid, what, sig, since: Instant::now() });
             }
             Ok(()) => {
                 self.say(format!("{} {what}", sig.verb()));
@@ -739,32 +712,6 @@ fn fade_target() -> u32 {
         theme::Mode::Dark => 0x3e4452,
         theme::Mode::Light => 0xc8ccd4,
     }
-}
-
-/// The first `width` visible columns of a styled line, nothing added.
-fn cut(line: &str, width: usize) -> String {
-    let mut out = String::new();
-    let mut used = 0;
-    let mut chars = line.chars();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' {
-            out.push(c);
-            for c in chars.by_ref() {
-                out.push(c);
-                if c.is_ascii_alphabetic() {
-                    break;
-                }
-            }
-            continue;
-        }
-        let cw = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
-        if used + cw > width {
-            break;
-        }
-        used += cw;
-        out.push(c);
-    }
-    out + ansi::RESET
 }
 
 fn heat(pct: f32) -> String {
@@ -942,11 +889,9 @@ impl App {
         text + ansi::RESET
     }
 
-    /// A dot that lights up on every refresh and dims until the next.
+    /// A dot that says the view is live.
     fn heartbeat(&self) -> String {
-        let t = theme::get();
-        let color = ansi::fade(t.green, fade_target(), ease(progress(self.anim.beat, anim::BEAT)));
-        format!("{color}●{}", ansi::RESET)
+        format!("{}●{}", ansi::fg(theme::get().green), ansi::RESET)
     }
 
     fn header(&self, pen: &mut Pen, w: u16) -> io::Result<()> {
@@ -960,7 +905,7 @@ impl App {
         let host = &self.watch.look.host;
         let subtle = ansi::subtle();
         let reset = ansi::RESET;
-        let used = self.anim.host_mem();
+        let used = self.live.host_mem();
         let bar_w = 12;
         let mem = format!(
             "{subtle}mem{reset} {}{}{reset} {}{subtle}/{}{reset}",
@@ -1076,29 +1021,15 @@ impl App {
         let t = theme::get();
         let selection = ansi::selection();
         let stripe = ansi::stripe();
-        let stopping = self.anim.stopping.as_ref().map(|s| (s.pid, s.since));
+        let stopping = self.live.stopping.as_ref().map(|s| s.pid);
         for (n, p) in self.rows.iter().enumerate().skip(self.scroll).take(height) {
-            let ghost = self.anim.ghost(p.key());
-            let born = self.anim.born.get(&p.key()).copied();
-            // Rows of the opening cascade wait for their turn.
-            if born.is_some_and(|at| at > Instant::now()) {
-                continue;
-            }
-            let proc = if ghost.is_some() { None } else { self.watch.proc(p.pid) };
-            let cpu = p.pid.map_or(0.0, |pid| self.anim.cpu(pid));
-            let trail = self.anim.trail.filter(|&(i, _)| i == n).map(|(_, at)| at);
-            let bg = if let Some(g) = ghost {
-                ansi::tint(t.red, 0.40 * (1.0 - progress(g.at, anim::GHOST)))
-            } else if let Some((_, since)) = stopping.filter(|&(pid, _)| p.pid == Some(pid)) {
-                // A slow red pulse while it shuts down.
-                let phase = since.elapsed().as_secs_f32() * std::f32::consts::TAU / 0.9;
-                ansi::tint(t.red, 0.16 + 0.12 * phase.sin())
+            let proc = self.watch.proc(p.pid);
+            let cpu = p.pid.map_or(0.0, |pid| self.live.cpu(pid));
+            let bg = if stopping == p.pid {
+                // Red while it shuts down.
+                ansi::tint(t.red, 0.22)
             } else if n == self.cursor {
                 selection.clone()
-            } else if let Some(at) = born {
-                ansi::tint(t.green, 0.45 * (1.0 - progress(at, anim::FADE_IN)))
-            } else if let Some(at) = trail {
-                ansi::tint(t.blue, 0.22 * (1.0 - ease(progress(at, anim::TRAIL))))
             } else if n % 2 == 1 {
                 stripe.clone().unwrap_or_default()
             } else {
@@ -1121,10 +1052,7 @@ impl App {
                             fmt::fit(&format!("‖ {}", pr.name), cw, right)
                         ),
                         Some(pr) => format!("{bold}{}", fmt::fit(&pr.name, cw, right)),
-                        None => match ghost {
-                            Some(g) => fmt::fit(&g.name, cw, right),
-                            None => format!("{subtle}{}", fmt::fit("(another user)", cw, right)),
-                        },
+                        None => format!("{subtle}{}", fmt::fit("(another user)", cw, right)),
                     },
                     Col::Pid => format!(
                         "{subtle}{}",
@@ -1145,7 +1073,7 @@ impl App {
                         }
                     }
                     Col::Mem => fmt::fit(
-                        &proc.map_or("—".into(), |p| fmt::size(self.anim.mem(p.pid))),
+                        &proc.map_or("—".into(), |p| fmt::size(self.live.mem(p.pid))),
                         cw,
                         right,
                     ),
@@ -1170,17 +1098,7 @@ impl App {
             }
             let pad = inner.saturating_sub(1 + cols.iter().map(|c| c.1 + 1).sum::<usize>());
             line += &format!("{:pad$}{reset}", "");
-            let mut line = format!("{bg} {reset}{line}");
-            if let Some(g) = ghost {
-                // Struck through and fading, then wiped away from the right.
-                let t_ = progress(g.at, anim::GHOST);
-                let color = ansi::fade(t.red, fade_target(), ease(t_));
-                line = format!("{bg}{color}\x1b[9m{}{reset}", strip(&line));
-                let keep = 1.0 - ease(((t_ - 0.6) / 0.4).max(0.0));
-                line = cut(&line, (inner as f32 * keep) as usize);
-            } else if let Some(at) = born {
-                line = cut(&line, (inner as f32 * ease(progress(at, anim::WIPE))) as usize);
-            }
+            let line = format!("{bg} {reset}{line}");
             pen.at(y + 2 + (n - self.scroll) as u16, x + 1, &line)?;
         }
         Ok(())
@@ -1298,7 +1216,7 @@ impl App {
         let inner = usize::from(w.saturating_sub(4));
         let label_w = if w < NARROW { 0 } else { 9 };
         let (title, lines) = self.facts(inner.saturating_sub(label_w));
-        let cpu = self.pid().map(|p| self.anim.cpu(p));
+        let cpu = self.pid().map(|p| self.live.cpu(p));
         let right =
             cpu.map(|c| format!("{}{c:.1}% cpu{}", heat(c), ansi::RESET)).unwrap_or_default();
         pen.frame((x, y, w, h), &title, &right)?;
@@ -1345,7 +1263,7 @@ impl App {
         for (i, line) in graph(&cpu, inner, graph_rows, top).into_iter().enumerate() {
             pen.at(y + 1 + i as u16, x + 2, &line)?;
         }
-        let now = self.pid().map_or(0.0, |p| self.anim.cpu(p));
+        let now = self.pid().map_or(0.0, |p| self.live.cpu(p));
         pen.at(y + 1, x + 2, &format!("{subtle}cpu {reset}{}{now:.1}%{reset}", heat(now)))?;
         let scale = format!("{subtle}{}%{reset}", top.round());
         pen.at(y + 1, x + w - 2 - fmt::visible_width(&scale) as u16, &scale)?;
@@ -1371,7 +1289,7 @@ impl App {
         let (title, facts) = self.facts(inner.saturating_sub(10));
         let alive = self.watch.look.procs.contains_key(&pid);
         let right = if alive {
-            let cpu = self.anim.cpu(pid);
+            let cpu = self.live.cpu(pid);
             format!("{}{cpu:.1}% cpu{}", heat(cpu), ansi::RESET)
         } else {
             format!("{}exited{}", ansi::fg(theme::get().red), ansi::RESET)
@@ -1384,6 +1302,7 @@ impl App {
         let on = format!("{bold}{}", ansi::accent());
         let mut cx = x + 2;
         let short = w < 70;
+        let mut under = (0.0, 0.0);
         for t in Tab::ALL {
             let name = if short { &t.name()[..4.min(t.name().len())] } else { t.name() };
             let label = format!(" {name} ");
@@ -1398,12 +1317,11 @@ impl App {
             pen.at(y + 1, cx, &format!("{style}{label}{reset}"))?;
             self.buttons.push((y + 1, cx, cx + lw, Tap::Tab(t)));
             if t == tab {
-                self.anim.tab_to = (f32::from(cx), f32::from(lw));
+                under = (f32::from(cx), f32::from(lw));
             }
             cx += lw + 1;
         }
-        // The underline glides to the chosen tab, in eighths of a cell.
-        let (ux, uw) = *self.anim.tab.get_or_insert(self.anim.tab_to);
+        let (ux, uw) = under;
         pen.at(
             y + 2,
             x + 1,
@@ -1433,7 +1351,7 @@ impl App {
                     let cpu: Vec<f32> = history.cpu.iter().copied().collect();
                     let top = peak(&history.cpu);
                     lines.push(String::new());
-                    let now = self.anim.cpu(pid);
+                    let now = self.live.cpu(pid);
                     lines.push(format!("{subtle}CPU{reset} {}{now:.1}%{reset}", heat(now)));
                     lines.extend(graph(&cpu, inner, 4, top));
                 }
@@ -1621,28 +1539,19 @@ impl App {
         pen.at(row, w - 7, &hints)
     }
 
-    /// The spinner while a program stops, else the message: typed out as
-    /// it arrives, faded as it leaves.
+    /// What is being stopped, else the message.
     fn notice(&self, room: usize) -> Option<String> {
         let t = theme::get();
         let reset = ansi::RESET;
-        if let Some(s) = &self.anim.stopping {
-            const SPIN: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+        if let Some(s) = &self.live.stopping {
             let elapsed = s.since.elapsed();
-            let frame = SPIN[(elapsed.as_millis() / 80) as usize % SPIN.len()];
             let verb = if s.sig == Sig::Kill { "Killing" } else { "Stopping" };
-            let text = format!("{frame} {verb} {}… {:.1}s", s.what, elapsed.as_secs_f32());
+            let text = format!("{verb} {}… {:.0}s", s.what, elapsed.as_secs_f32());
             return Some(format!("{}{}{reset}", ansi::fg(t.yellow), fmt::ellipsize(&text, room)));
         }
-        let (text, at) = self.message.as_ref()?;
-        let age = at.elapsed().as_secs_f32();
-        let typed = ease(age / 0.25);
-        let shown: String =
-            text.chars().take((text.chars().count() as f32 * typed).ceil() as usize).collect();
-        let leaving = ((age - (MESSAGE.as_secs_f32() - 0.6)) / 0.6).clamp(0.0, 1.0);
-        let base = if text.starts_with('✓') { t.green } else { t.blue };
-        let color = ansi::fade(base, fade_target(), leaving);
-        Some(format!("{color}{}{reset}", fmt::ellipsize(&shown, room)))
+        let (text, _) = self.message.as_ref()?;
+        let color = ansi::fg(if text.starts_with('✓') { t.green } else { t.blue });
+        Some(format!("{color}{}{reset}", fmt::ellipsize(text, room)))
     }
 }
 
@@ -1682,20 +1591,6 @@ fn peak(values: &std::collections::VecDeque<f32>) -> f32 {
 fn trim(secs: f32) -> String {
     let s = format!("{secs:.2}");
     s.trim_end_matches('0').trim_end_matches('.').to_owned()
-}
-
-/// Escapes out, for recolouring a line.
-fn strip(line: &str) -> String {
-    let mut out = String::new();
-    let mut chars = line.chars();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' {
-            chars.by_ref().find(|c| c.is_ascii_alphabetic());
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 /// Cut a styled line to `width` visible columns.
@@ -1755,6 +1650,19 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn strip(line: &str) -> String {
+        let mut out = String::new();
+        let mut chars = line.chars();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' {
+                chars.by_ref().find(|c| c.is_ascii_alphabetic());
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
 
     #[test]
     fn columns_fit_and_folder_takes_the_rest() {

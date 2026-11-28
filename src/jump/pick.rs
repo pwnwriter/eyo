@@ -11,7 +11,6 @@ use crossterm::terminal;
 use unicode_width::UnicodeWidthStr;
 
 use super::{Dir, Hit};
-use crate::ui::motion::{self, Cascade, Trail};
 use crate::ui::theme::{self as theme, ansi};
 
 struct Raw;
@@ -53,23 +52,12 @@ pub fn run(dirs: &[Dir], query: &[String], now: u64) -> io::Result<Option<String
     // Clicks arrive in screen rows; the search line is on this one.
     let first_row = crate::term::cursor_row(&mut tty).unwrap_or(0);
 
-    let mut picker = Picker {
-        query: query.join(" "),
-        selected: 0,
-        top: 0,
-        trail: Trail::default(),
-        cascade: Cascade::default(),
-        pointed: None,
-    };
-    picker.cascade.start();
+    let mut picker = Picker { query: query.join(" "), selected: 0, top: 0, pointed: None };
     let chosen = loop {
         let words: Vec<String> = picker.query.split_whitespace().map(str::to_owned).collect();
         let hits = super::matches(&dirs, &words, now);
         picker.selected = picker.selected.min(hits.len().saturating_sub(1));
         picker.draw(&mut tty, &hits, &words, dirs.len(), usize::from(cols), height)?;
-        if (picker.trail.busy() || picker.cascade.busy()) && !event::poll(motion::FRAME)? {
-            continue;
-        }
         match event::read()? {
             Event::Key(key) if key.kind != KeyEventKind::Release => match picker.key(key) {
                 Step::Stay => {}
@@ -108,8 +96,6 @@ struct Picker {
     selected: usize,
     /// The first visible row.
     top: usize,
-    trail: Trail,
-    cascade: Cascade,
     /// The row under the pointer.
     pointed: Option<usize>,
 }
@@ -187,12 +173,8 @@ impl Picker {
             self.query,
             " ".repeat(gap)
         );
-        self.trail.follow(self.selected);
         for i in 0..rows {
             s += "\r\n\x1b[2K";
-            if !self.cascade.shows(i) {
-                continue;
-            }
             let Some(hit) = hits.get(self.top + i) else {
                 if i == 0 && hits.is_empty() {
                     let msg = if total == 0 {
@@ -211,14 +193,12 @@ impl Picker {
             let marks = marks(&words, &path);
             let name_at = path.rfind('/').map_or(0, |i| i + 1);
             s += if on { &accent } else { "" };
-            let glow = self.trail.glow(self.top + i);
             // Under the pointer: half lit, so a click's target is clear.
-            let glow = if self.pointed == Some(self.top + i) { glow.max(0.5) } else { glow };
             let fading;
             s += if on {
                 " ▌ "
-            } else if glow > 0.0 {
-                fading = format!(" {}▌ ", ansi::fade(theme::get().card, theme::get().blue, glow));
+            } else if self.pointed == Some(self.top + i) {
+                fading = format!(" {}▌ ", ansi::fade(theme::get().card, theme::get().blue, 0.5));
                 &fading
             } else {
                 "   "

@@ -155,7 +155,7 @@ pub mod ansi {
         bg(blend(background().unwrap_or(fallback), [r, g, b], 0.22))
     }
 
-    /// The background tinted `amount` of the way towards `color`: a row
+    /// The background tinted `amount` of the way towards `color`.
     /// that glows when it appears and fades back.
     pub fn tint(color: u32, amount: f32) -> String {
         bg(blend(base(), rgb(color), amount.clamp(0.0, 1.0)))

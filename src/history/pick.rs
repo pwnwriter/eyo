@@ -16,7 +16,6 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use super::{Entry, Run, Scope};
 use crate::ui::button::{self, Look};
 use crate::ui::fmt;
-use crate::ui::motion::{self, Cascade, Trail};
 use crate::ui::theme::{self, ansi};
 
 struct Raw;
@@ -65,15 +64,12 @@ pub fn run(runs: &[Run], query: &str, session: &str) -> io::Result<Option<(Strin
         scope: Scope::All,
         selected: 0,
         top: 0,
-        trail: Trail::default(),
-        cascade: Cascade::default(),
         now: crate::jump::now(),
         first_row,
         hover: None,
         targets: Vec::new(),
         rows: 0,
     };
-    p.cascade.start();
     let mut entries = super::entries(runs, p.scope, &dir, session);
     let chosen = loop {
         let words: Vec<String> = p.query.split_whitespace().map(str::to_owned).collect();
@@ -88,9 +84,6 @@ pub fn run(runs: &[Run], query: &str, session: &str) -> io::Result<Option<(Strin
         let (cols, rows) = terminal::size().unwrap_or((cols, rows));
         let height = height.min(usize::from(rows).saturating_sub(1)).max(3);
         p.draw(&mut tty, &entries, &hits, usize::from(cols), height)?;
-        if (p.trail.busy() || p.cascade.busy()) && !event::poll(motion::FRAME)? {
-            continue;
-        }
         if !event::poll(Duration::from_secs(60))? {
             continue;
         }
@@ -112,7 +105,6 @@ pub fn run(runs: &[Run], query: &str, session: &str) -> io::Result<Option<(Strin
                 p.scope = scope;
                 entries = super::entries(runs, p.scope, &dir, session);
                 (p.selected, p.top) = (0, 0);
-                p.cascade.start();
             }
             Step::Move(by) => {
                 if !hits.is_empty() {
@@ -124,7 +116,6 @@ pub fn run(runs: &[Run], query: &str, session: &str) -> io::Result<Option<(Strin
                 p.scope = Scope::ALL[(i + by).rem_euclid(Scope::ALL.len() as isize) as usize];
                 entries = super::entries(runs, p.scope, &dir, session);
                 (p.selected, p.top) = (0, 0);
-                p.cascade.start();
             }
             Step::Done(run) => {
                 break hits
@@ -144,8 +135,6 @@ struct Picker {
     scope: Scope,
     selected: usize,
     top: usize,
-    trail: Trail,
-    cascade: Cascade,
     now: u64,
     /// The screen row of the search line.
     first_row: u16,
@@ -267,7 +256,6 @@ impl Picker {
         } else if self.selected >= self.top + list {
             self.top = self.selected + 1 - list;
         }
-        self.trail.follow(self.selected);
         let t = theme::get();
         let (subtle, reset) = (ansi::subtle(), ansi::RESET);
         let narrow = cols < 64;
@@ -308,9 +296,6 @@ impl Picker {
 
         for i in 0..list {
             s += "\r\n\x1b[2K";
-            if !self.cascade.shows(i) {
-                continue;
-            }
             let Some((_, at, marks)) = hits.get(self.top + i) else {
                 if i == 0 && hits.is_empty() {
                     let msg = match (entries.is_empty(), self.scope) {
@@ -336,14 +321,11 @@ impl Picker {
             };
             let e = &entries[*at];
             let on = self.top + i == self.selected;
-            let glow = self.trail.glow(self.top + i);
             let pointed = self.hover.is_some_and(|(r, _)| r == row0 + 1 + i as u16);
             let bg = if on {
                 ansi::selection()
             } else if pointed {
                 ansi::tint(t.blue, 0.12)
-            } else if glow > 0.0 {
-                ansi::tint(t.blue, 0.16 * glow)
             } else {
                 String::new()
             };

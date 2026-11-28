@@ -1,7 +1,7 @@
 //! `eyo ports`: what is listening on which port, which program and folder it
 //! belongs to, and a way to stop it.
 
-mod anim;
+mod live;
 mod screen;
 pub mod sys;
 

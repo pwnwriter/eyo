@@ -453,7 +453,6 @@ pub fn schema() -> Value {
         },
         "environment": {
             "EYO_GRAPHICS": "auto | always | never: default for --graphics",
-            "EYO_MOTION": "off turns animations off (rows arriving, trails, glides, glows)",
             "TERM=dumb, CI": "skip the terminal probe; text only",
             "OSC7577_TOKEN": "set by the terminal: eyo open registers how to resume after a restart",
             "EYO_ENV": "set by the shell hook: what .envrc is loaded",

@@ -170,7 +170,7 @@ eyo --json src | jq -r 'select(.git == "modified") | .path'
 
 - Piped output never contains escape codes. `eyo schema` describes every command, flag and JSON field.
 - [`skills/eyo/SKILL.md`](skills/eyo/SKILL.md) teaches Claude Code to use eyo.
-- `EYO_MOTION=off` turns off animations; `EYO_GRAPHICS=never` skips terminal detection.
+- `EYO_GRAPHICS=never` skips terminal detection.
 
 ## ❄️ Install
 
