@@ -394,7 +394,7 @@ fn columns<'s>(
     let mut x = 1;
     if let Some(parent) = parent {
         let pw = (w * 18 / 100).clamp(16, 28);
-        parent_column(out, state, ui, &parent, (top, body, pw))?;
+        parent_column(out, state, ui, (ctx, scope), &parent, (top, body, pw), placements)?;
         x = pw + 2;
     }
     let preview_shown = w >= NARROW;
@@ -428,12 +428,14 @@ fn columns<'s>(
 }
 
 /// The folder we came from, with this one highlighted; its folders are taps.
-fn parent_column(
+fn parent_column<'s>(
     out: &mut impl Write,
     state: &State,
     ui: &mut Ui,
+    (ctx, scope): (&'s Ctx, &rayon::Scope<'s>),
     parent: &std::path::Path,
     (top, body, width): (u16, u16, u16),
+    placements: &mut Vec<Placement>,
 ) -> io::Result<()> {
     let fresh =
         ui.parent.as_ref().is_some_and(|(p, hidden, _)| p == parent && *hidden == state.hidden);
@@ -451,8 +453,9 @@ fn parent_column(
     for (i, entry) in entries.iter().enumerate().skip(first).take(body.into()) {
         let row = top + (i - first) as u16;
         let is_dir = entry.is_dir();
-        let name = fmt::ellipsize(&entry.name, usize::from(width).saturating_sub(4));
-        let pad = usize::from(width).saturating_sub(name.width() + 3);
+        // Room for the icon, two cells wide, before the name.
+        let name = fmt::ellipsize(&entry.name, usize::from(width).saturating_sub(7));
+        let pad = usize::from(width).saturating_sub(name.width() + 6);
         let (bg, style) = if i == here {
             (ansi::selection(), ansi::BOLD.to_owned())
         } else if is_dir {
@@ -463,9 +466,12 @@ fn parent_column(
         let chevron = if is_dir { "›" } else { " " };
         write!(
             out,
-            "\x1b[{row};1H{bg} {style}{name}{reset}{bg}{:pad$}{subtle}{chevron}{reset}{bg} {reset}",
+            "\x1b[{row};1H{bg}    {style}{name}{reset}{bg}{:pad$}{subtle}{chevron}{reset}{bg} {reset}",
             ""
         )?;
+        if let Some(key) = ui.images.want(scope, &ctx.thumbs, entry, ui.geo.px(2, 1)) {
+            placements.push(Placement { key, row, col: 2, cols: 2, rows: 1 });
+        }
         if is_dir {
             ui.buttons.push((row - 1, 0, width, Tap::Go(entry.path.clone())));
         }
