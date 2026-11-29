@@ -70,7 +70,9 @@ fn execute(cli: &Cli) -> io::Result<bool> {
             Ok(ok)
         }
         Command::Tree { paths, depth, all } => {
-            tool(display, tty, |out, _| view::tree::show(out, paths, *depth, *all))
+            icons_for(display, tty);
+            let tree = view::tree::Tree::tool(*depth, *all);
+            tool(display, tty, |out, _| view::tree::show(out, paths, tree))
         }
         Command::Du { paths } => {
             tool(display, tty, |out, ctx| view::du::show(out, paths, ctx.geo.cols))
@@ -95,6 +97,21 @@ fn ls(cli: &Cli, tty: bool) -> io::Result<bool> {
     let ctx = context(&cli.display, tty, ls.plain, ls.all);
     if cli.wants_cat() {
         return view::cat::paths(&ls.paths, &ctx, ls.paging);
+    }
+    // The default: names with icons in columns (`-L 2` a tree), text only, quick on any machine.
+    if tty && !ls.plain && !ls.list && !ls.grid && !ls.group {
+        icons_for(&cli.display, tty);
+        let tree = view::tree::Tree {
+            depth: Some(ls.level.max(1)),
+            all: ls.all,
+            ignored: false,
+            order: ls.order(),
+            bare: true,
+        };
+        let mut out = writer(tty);
+        let ok = view::tree::show(&mut out, &ls.paths, tree)?;
+        out.flush()?;
+        return Ok(ok);
     }
     let (groups, ok) = Group::collect(&ls.paths, ls.all, ls.order());
     let layout = if ls.list {
@@ -121,6 +138,18 @@ fn tool(
     let ok = f(&mut out, &ctx)?;
     out.flush()?;
     Ok(ok)
+}
+
+/// `--icons`, else `$EYO_ICONS`; `auto` means on a terminal.
+fn icons_for(display: &Display, tty: bool) {
+    use clap::ValueEnum;
+    let env = std::env::var("EYO_ICONS").ok().and_then(|v| When::from_str(&v, true).ok());
+    let when = if display.icons == When::Auto { env.unwrap_or(When::Auto) } else { display.icons };
+    crate::ui::icons::init(match when {
+        When::Always => true,
+        When::Never => false,
+        When::Auto => tty,
+    });
 }
 
 /// Probe the terminal once and fix the theme.

@@ -24,7 +24,8 @@ nix build                        # the flake must keep building (git add new fil
 - `fs/`: entries, kinds, sorting, the thumbnail cache, git (`marks` for line bars, `status` for JSON), archives, `explain` for error messages.
 - `term/`: geometry, the one-round-trip probe (graphics support plus the terminal's background, text and 16 palette colours, which `ui/theme.rs` builds the theme from), `tty_path` (the real device, since macOS can't poll `/dev/tty`), kitty graphics, the alternate screen, `Plain` (strips escapes for pipes), OSC 7577 `Resume`, and `input`: the file manager's own key, mouse, paste and OSC 72 parser (crossterm would turn OSC 72 into key presses).
 - `render/`: thumbnails drawn with tiny-skia, plus syntect highlighting.
-- `ui/`: the theme and its ANSI colours, formatting, and `button`: one look for everything clickable, lit up under the pointer (every screen turns on pointer motion, 1003, and redraws only when the pointer crosses a button).
+- `ui/`: the theme and its ANSI colours, formatting, `icons` (Nerd Font glyphs for text listings, by name only, never opening files), and `button`: one look for everything clickable, lit up under the pointer (every screen turns on pointer motion, 1003, and redraws only when the pointer crosses a button).
+- The default `eyo` is names with icons in columns, or a tree with `-L 2` (`view/tree.rs`, text only); the thumbnail grid is `-g`.
 - `view/`: grid, list, Quick Look, cat, plain and json output, plus the small tools: `tree`, `du`, `stats`, `hex`.
 - `fs/walk.rs`: the `.gitignore`-aware walker (the `ignore` crate) that tree and stats share.
 - `env/`: the built-in direnv: shell hooks, `.envrc` loading and diffing (`mod.rs`), approvals (`allow.rs`), cached Nix shells (`nix.rs`), and the bash stdlib (`stdlib.sh`).

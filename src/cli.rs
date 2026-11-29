@@ -112,6 +112,15 @@ pub struct Ls {
     #[arg(short = 'l', long = "list")]
     pub list: bool,
 
+    /// Grid of real thumbnails, like Finder's icon view (images, so heavier
+    /// than the default tree).
+    #[arg(short = 'g', long, conflicts_with = "list")]
+    pub grid: bool,
+
+    /// Levels the default tree goes down.
+    #[arg(short = 'L', long, value_name = "N", default_value_t = 1)]
+    pub level: usize,
+
     /// Print files highlighted, like bat (the default when every path is a file).
     #[arg(short, long, conflicts_with = "list")]
     pub cat: bool,
@@ -124,7 +133,7 @@ pub struct Ls {
     #[arg(short = 'G', long)]
     pub group: bool,
 
-    /// Thumbnail size.
+    /// Thumbnail size, for the grid.
     #[arg(short, long, value_enum, default_value_t = Size::Medium)]
     pub size: Size,
 
@@ -163,6 +172,10 @@ pub struct Display {
     /// Whether to draw images.
     #[arg(long, global = true, value_enum, default_value_t = When::Auto)]
     pub graphics: When,
+
+    /// Nerd Font icons in text listings; `auto` shows them on a terminal.
+    #[arg(long, global = true, value_enum, default_value_t = When::Auto)]
+    pub icons: When,
 
     /// How pixels reach the terminal.
     #[arg(long, global = true, value_enum, default_value_t = Transfer::Auto)]
@@ -453,6 +466,7 @@ pub fn schema() -> Value {
         },
         "environment": {
             "EYO_GRAPHICS": "auto | always | never: default for --graphics",
+            "EYO_ICONS": "auto | always | never: default for --icons (Nerd Font glyphs in text listings)",
             "TERM=dumb, CI": "skip the terminal probe; text only",
             "OSC7577_TOKEN": "set by the terminal: eyo open registers how to resume after a restart",
             "EYO_ENV": "set by the shell hook: what .envrc is loaded",
@@ -536,6 +550,10 @@ mod tests {
             |a: &[&str]| Cli::try_parse_from(std::iter::once("eyo").chain(a.iter().copied()));
         assert!(matches!(parse(&["tree", "-L", "2"]).unwrap().command, Some(Command::Tree { .. })));
         assert!(parse(&["-l", "src"]).unwrap().command.is_none());
+        let grid = parse(&["-g", "-L", "3"]).unwrap();
+        assert!(grid.ls.grid && grid.ls.level == 3);
+        assert_eq!(parse(&[]).unwrap().ls.level, 1);
+        assert!(parse(&["-g", "-l"]).is_err());
         assert!(matches!(parse(&["jump", "foo", "bar"]).unwrap().command, Some(Command::Jump(_))));
         assert!(matches!(
             parse(&["du", "--theme", "dark"]).unwrap().command,

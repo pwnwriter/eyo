@@ -25,7 +25,8 @@ nix run github:pwnwriter/lsx -- open
 
 | Command          | Replaces          | You get                                                             |
 | :--------------- | :---------------- | :------------------------------------------------------------------ |
-| `eyo`            | `ls`, eza         | A Finder-style grid of real thumbnails                              |
+| `eyo`            | `ls`, eza         | Names with Nerd Font icons and git marks in columns; `-L 2` for a tree |
+| `eyo -g`         | Finder            | A grid of real thumbnails: images, PDF pages, video frames            |
 | `eyo -l` · `-G`  | `ls -l`           | Icons, sizes, kinds and dates · grouped by kind                     |
 | `eyo file.rs`    | `bat`, `less`     | Highlighted source with git change bars in a full-screen reader     |
 | `cmd \| eyo`      | `bat`, `cat`      | Whatever is piped in: text highlighted, pictures, PDFs, videos shown |
@@ -39,7 +40,7 @@ nix run github:pwnwriter/lsx -- open
 | `eyo --json`     | parsing `ls`      | One JSON object per file                                            |
 
 <p align="center">
-  <img src="assets/grid.png" alt="eyo: a grid with folder icons and thumbnails of a video, photos, a PDF page, code and an archive" width="900">
+  <img src="assets/grid.png" alt="eyo -g: a grid with folder icons and thumbnails of a video, photos, a PDF page, code and an archive" width="900">
 </p>
 
 ## 🚀 Setup
@@ -171,6 +172,7 @@ eyo --json src | jq -r 'select(.git == "modified") | .path'
 - Piped output never contains escape codes. `eyo schema` describes every command, flag and JSON field.
 - [`skills/eyo/SKILL.md`](skills/eyo/SKILL.md) teaches Claude Code to use eyo.
 - Colours come from your terminal's theme (its background, text and palette); any that would be hard to read fall back to eyo's own.
+- Icons are Nerd Font glyphs (`--icons never` or `EYO_ICONS=never` without one).
 - `EYO_GRAPHICS=never` skips terminal detection.
 
 ## ❄️ Install

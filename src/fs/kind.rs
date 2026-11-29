@@ -31,15 +31,26 @@ impl Kind {
             return Self::Empty;
         }
         let text = || !dataless(meta) && looks_textual(&entry.path);
-        match entry.extension().as_str() {
+        match (entry.extension().as_str(), Self::by_extension(&entry.extension())) {
+            ("ts", _) if !text() => Self::Video,
+            (_, Some(kind)) => kind,
+            _ if text() => Self::Code,
+            _ if entry.is_exec() => Self::Executable,
+            _ => Self::Binary,
+        }
+    }
+
+    /// The kind an extension means, without opening the file (`.ts` reads as
+    /// TypeScript; `of` checks for MPEG streams).
+    pub fn by_extension(ext: &str) -> Option<Self> {
+        Some(match ext {
             "png" | "jpg" | "jpeg" | "jpe" | "jfif" | "gif" | "webp" | "bmp" | "tif" | "tiff"
             | "ico" | "qoi" | "tga" | "pbm" | "pgm" | "ppm" | "pnm" => Self::Image,
             "svg" | "svgz" | "eps" | "ai" | "psd" | "heic" | "heif" | "avif" | "raw" | "cr2"
             | "nef" | "dng" => Self::Vector,
             "pdf" => Self::Pdf,
-            "ts" if text() => Self::Code,
             "mp4" | "mkv" | "webm" | "mov" | "avi" | "m4v" | "wmv" | "flv" | "mpg" | "mpeg"
-            | "3gp" | "ts" => Self::Video,
+            | "3gp" => Self::Video,
             "mp3" | "flac" | "wav" | "ogg" | "opus" | "m4a" | "aac" | "wma" | "aiff" | "mid" => {
                 Self::Audio
             }
@@ -47,14 +58,12 @@ impl Kind {
             | "deb" | "rpm" | "jar" | "iso" | "dmg" | "apk" | "whl" | "nar" => Self::Archive,
             "md" | "markdown" | "txt" | "rst" | "org" | "adoc" | "tex" | "log" => Self::Prose,
             "rs" | "py" | "js" | "mjs" | "cjs" | "jsx" | "tsx" | "go" | "c" | "h" | "cpp"
-            | "cc" | "hpp" | "java" | "kt" | "swift" | "rb" | "php" | "lua" | "zig" | "nix"
-            | "sh" | "bash" | "zsh" | "fish" | "toml" | "yaml" | "yml" | "json" | "css"
+            | "ts" | "cc" | "hpp" | "java" | "kt" | "swift" | "rb" | "php" | "lua" | "zig"
+            | "nix" | "sh" | "bash" | "zsh" | "fish" | "toml" | "yaml" | "yml" | "json" | "css"
             | "scss" | "html" | "xml" | "sql" | "hs" | "ml" | "ex" | "exs" | "erl" | "clj"
             | "scala" | "dart" | "vue" | "svelte" => Self::Code,
-            _ if text() => Self::Code,
-            _ if entry.is_exec() => Self::Executable,
-            _ => Self::Binary,
-        }
+            _ => return None,
+        })
     }
 
     /// Previews that depend on the file's bytes, so must be cached per file.
