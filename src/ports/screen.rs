@@ -14,7 +14,7 @@ use super::live::{Live, Stopping};
 use super::sys::{self, Proto, State};
 use super::{Key, Port, Sig, Watch, age, alive, signal};
 use crate::fs;
-use crate::term::input::{Input, Reader};
+use crate::term::input::{FollowTheme, Input, Reader};
 use crate::term::{Geometry, Screen};
 use crate::tui::ops;
 use crate::ui::button::{self, Look};
@@ -176,6 +176,7 @@ pub fn run(only: &[u16], ctx: &Ctx) -> io::Result<()> {
     app.live.update(&app.watch);
     let mut screen = Screen::enter()?;
     let mut input = Reader::new();
+    let mut follow = FollowTheme::default();
     let mut next = Instant::now() + app.every;
     let mut frame = Vec::with_capacity(64 << 10);
     let mut draw = true;
@@ -212,6 +213,7 @@ pub fn run(only: &[u16], ctx: &Ctx) -> io::Result<()> {
                         continue;
                     }
                 }
+                follow.handle(&event, &mut screen.out)?;
                 idle = false;
                 let quit = match event {
                     Input::Event(Event::Key(k)) if k.kind != KeyEventKind::Release => {

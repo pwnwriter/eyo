@@ -24,7 +24,7 @@ use self::state::{Clip, Pane, Prompt, State};
 use self::tabs::Tabs;
 use crate::fs::{Entry, Kind, SortKey, archive};
 use crate::render::highlight;
-use crate::term::input::{Input, Reader};
+use crate::term::input::{FollowTheme, Input, Reader};
 use crate::term::{self, Geometry, Resume, Screen};
 use crate::ui::fmt;
 use crate::view::Ctx;
@@ -306,6 +306,7 @@ pub fn run(
         medium: ctx.thumbs.medium,
         hover: None,
     };
+    let mut follow = FollowTheme::default();
     let mut input = Reader::new();
     ui.interact(&mut screen, true)?;
 
@@ -343,6 +344,11 @@ pub fn run(
                                     ..
                                 }))
                         );
+                        if follow.handle(&event, &mut screen.out)? {
+                            ui.images.reset(&mut screen.out)?;
+                            ui.previews.invalidate();
+                            ui.summaries.clear();
+                        }
                         let quit = match event {
                             Input::Event(Event::Key(key)) if key.kind != KeyEventKind::Release => {
                                 handle(key, &mut tabs, &mut ui, &mut screen)?
@@ -369,6 +375,7 @@ pub fn run(
                                 None
                             }
                             Input::Event(_) => None,
+                            Input::Theme(_) | Input::Colors(_) => None,
                         };
                         if let Some(cd) = quit {
                             return Ok(cd);

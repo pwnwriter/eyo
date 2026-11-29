@@ -59,6 +59,17 @@ fn query() -> io::Result<Caps> {
     })
 }
 
+/// Ask for the background, text and palette colours mid-run; the replies
+/// come back through `input::Reader` as `Input::Colors`.
+pub fn ask_colors(out: &mut impl Write) -> io::Result<()> {
+    write!(out, "\x1b]11;?\x1b\\\x1b]10;?\x1b\\")?;
+    for i in 0..16 {
+        write!(out, "\x1b]4;{i};?\x1b\\")?;
+    }
+    write!(out, "\x1b[c")?;
+    out.flush()
+}
+
 fn read_until_da1(mut io: &File) -> io::Result<Vec<u8>> {
     let deadline = Instant::now() + Duration::from_millis(1500);
     let mut reply = Vec::with_capacity(256);
@@ -78,7 +89,7 @@ fn da1_complete(reply: &[u8]) -> bool {
 }
 
 /// `ESC ] 11 ; rgb:RRRR/GGGG/BBBB` (after `key`, like `]11;`) → 8-bit channels.
-fn parse_osc(reply: &str, key: &str) -> Option<[u8; 3]> {
+pub(super) fn parse_osc(reply: &str, key: &str) -> Option<[u8; 3]> {
     let at = reply.find(&format!("{key}rgb:"))? + key.len() + 4;
     let rest = &reply[at..];
     let mut channels = rest.split(['/', '\x1b', '\x07']).map(|hex| {

@@ -14,6 +14,9 @@ use crossterm::event::{
     MouseEventKind,
 };
 
+use super::probe;
+use crate::ui::theme::{Colors, Mode};
+
 /// One parsed OSC 72 message (a chunk of one, when it carries `m=1`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Dnd {
@@ -32,6 +35,10 @@ pub enum Input {
     Event(Event),
     Dnd(Dnd),
     Paste(String),
+    /// The terminal switched theme (mode 2031); `Some` says to which. Ask
+    /// for its colours with `probe::ask_colors`: they arrive as `Colors`.
+    Theme(Option<Mode>),
+    Colors(Colors),
 }
 
 pub struct Reader {
@@ -41,6 +48,8 @@ pub struct Reader {
     chunked: Option<Dnd>,
     paste: Option<Vec<u8>>,
     size: Option<(u16, u16)>,
+    /// Colour replies gathered until the device attributes that end them.
+    colors: Option<Colors>,
 }
 
 /// A lone ESC is the Esc key once nothing follows it this quickly.
@@ -48,7 +57,14 @@ const ESC_WAIT: Duration = Duration::from_millis(25);
 
 impl Reader {
     pub fn new() -> Self {
-        Self { buf: Vec::new(), ready: VecDeque::new(), chunked: None, paste: None, size: size() }
+        Self {
+            buf: Vec::new(),
+            ready: VecDeque::new(),
+            chunked: None,
+            paste: None,
+            size: size(),
+            colors: None,
+        }
     }
 
     /// Whether input is ready within `timeout`.
@@ -168,10 +184,40 @@ impl Reader {
                     if let Some(rest) = body.strip_prefix(b"72;") {
                         let cmd = self.dnd(rest);
                         self.ready.push_back(Input::Dnd(cmd));
+                    } else {
+                        self.color(&body);
                     }
+                }
+                Parsed::Theme(n, mode) => {
+                    self.buf.drain(..n);
+                    self.ready.push_back(Input::Theme(mode));
+                }
+                Parsed::Attributes(n) => {
+                    self.buf.drain(..n);
+                    let colors = self.colors.take().unwrap_or_default();
+                    self.ready.push_back(Input::Colors(colors));
                 }
             }
         }
+    }
+
+    /// A reply to `probe::ask_colors`: the background, text or a palette entry.
+    fn color(&mut self, body: &[u8]) -> Option<()> {
+        let body = std::str::from_utf8(body).ok()?;
+        let reply = format!("\x1b]{body}\x1b\\");
+        let mut fields = body.split(';');
+        let key = fields.next()?;
+        let colors = self.colors.get_or_insert_with(Colors::default);
+        match key {
+            "11" => colors.background = probe::parse_osc(&reply, "]11;"),
+            "10" => colors.foreground = probe::parse_osc(&reply, "]10;"),
+            "4" => {
+                let i: usize = fields.next()?.parse().ok()?;
+                *colors.palette.get_mut(i)? = probe::parse_osc(&reply, &format!("]4;{i};"));
+            }
+            _ => return None,
+        }
+        Some(())
     }
 
     fn dnd(&mut self, body: &[u8]) -> Dnd {
@@ -191,6 +237,9 @@ enum Parsed {
     Event(usize, Event),
     PasteStart(usize),
     Osc(usize, Vec<u8>),
+    Theme(usize, Option<Mode>),
+    /// Device attributes (`CSI ? … c`), which end a batch of queries.
+    Attributes(usize),
 }
 
 fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
@@ -318,6 +367,15 @@ fn csi(buf: &[u8]) -> Parsed {
         .split(|&b| b == b';')
         .map(|p| std::str::from_utf8(p).ok().and_then(|s| s.parse().ok()))
         .collect();
+    if let Some(private) = body.strip_prefix(b"?") {
+        return match (fin, private) {
+            (b'n', b"997;1") => Parsed::Theme(n, Some(Mode::Dark)),
+            (b'n', b"997;2") => Parsed::Theme(n, Some(Mode::Light)),
+            (b'n', p) if p.starts_with(b"997;") => Parsed::Theme(n, None),
+            (b'c', _) => Parsed::Attributes(n),
+            _ => Parsed::Skip(n),
+        };
+    }
     let first = params.first().copied().flatten();
     let mods = modifiers(params.get(1).copied().flatten());
     match fin {
@@ -413,6 +471,35 @@ fn done(buf: &[u8], osc: bool, at: usize, terminator: usize) -> Parsed {
     }
 }
 
+/// Keeps a running screen in the desktop's light or dark theme: when the
+/// terminal reports a switch, ask for its new colours and rebuild the theme.
+#[derive(Default)]
+pub struct FollowTheme {
+    /// A switch was reported and its colours are on the way.
+    asked: Option<Option<Mode>>,
+}
+
+impl FollowTheme {
+    /// True once the theme changed and the screen should be drawn afresh.
+    pub fn handle(&mut self, input: &Input, out: &mut impl io::Write) -> io::Result<bool> {
+        match input {
+            Input::Theme(hint) => {
+                self.asked = Some(*hint);
+                probe::ask_colors(out)?;
+                Ok(false)
+            }
+            Input::Colors(colors) => match self.asked.take() {
+                Some(hint) => {
+                    crate::ui::theme::switch(*colors, hint);
+                    Ok(true)
+                }
+                None => Ok(false),
+            },
+            _ => Ok(false),
+        }
+    }
+}
+
 /// `key=value:key=value;payload`, as kitty writes it.
 pub fn parse_dnd(body: &[u8]) -> Dnd {
     let (meta, payload) = match body.iter().position(|&b| b == b';') {
@@ -474,6 +561,7 @@ mod tests {
             chunked: None,
             paste: None,
             size: None,
+            colors: None,
         };
         r.parse(true);
         r.ready.into_iter().collect()
@@ -531,6 +619,7 @@ mod tests {
             chunked: None,
             paste: None,
             size: None,
+            colors: None,
         };
         r.parse(true);
         assert!(r.ready.is_empty(), "a quiet moment is not the end of a sequence");
@@ -561,6 +650,7 @@ mod tests {
             chunked: None,
             paste: None,
             size: None,
+            colors: None,
         };
         r.parse(true);
         assert!(r.ready.is_empty());
@@ -578,11 +668,23 @@ mod tests {
             chunked: None,
             paste: None,
             size: None,
+            colors: None,
         };
         r.parse(false);
         assert!(r.ready.is_empty());
         r.buf.extend_from_slice(b":x=1\x1b\\");
         r.parse(false);
         assert_eq!(r.ready.len(), 1);
+    }
+
+    #[test]
+    fn theme_switch_and_colour_replies() {
+        assert_eq!(all(b"\x1b[?997;2n"), [Input::Theme(Some(Mode::Light))]);
+        assert_eq!(all(b"\x1b[?997;1n"), [Input::Theme(Some(Mode::Dark))]);
+        let got = all(b"\x1b]11;rgb:fdfd/f6f6/e3e3\x1b\\\x1b]4;4;rgb:26/8b/d2\x07\x1b[?62;22cj");
+        let Input::Colors(colors) = &got[0] else { panic!("{got:?}") };
+        assert_eq!(colors.background, Some([0xfd, 0xf6, 0xe3]));
+        assert_eq!(colors.palette[4], Some([0x26, 0x8b, 0xd2]));
+        assert_eq!(got.len(), 2, "the key after the replies still arrives");
     }
 }

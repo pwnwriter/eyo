@@ -1,7 +1,8 @@
-use std::sync::OnceLock;
+use std::sync::atomic::AtomicPtr;
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 
 /// What the terminal said about its theme; anything missing keeps eyo's own.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Colors {
     pub background: Option<[u8; 3]>,
     pub foreground: Option<[u8; 3]>,
@@ -91,22 +92,48 @@ pub static LIGHT: Theme = Theme {
     hairline: (0x000000, 0.10),
 };
 
-static CURRENT: OnceLock<Theme> = OnceLock::new();
-static BACKGROUND: OnceLock<Option<[u8; 3]>> = OnceLock::new();
+/// The theme in use and the background it was blended for. Swapped whole
+/// when the terminal changes theme mid-run; the old one is leaked, a few
+/// hundred bytes per switch, so `get` can keep handing out `&'static`.
+struct Current {
+    theme: Theme,
+    background: Option<[u8; 3]>,
+}
 
-/// Fix the theme for this run, in the terminal's own colours where it
-/// told us them. Later calls are ignored.
-pub fn init(mode: Mode, colors: Colors) {
+static CURRENT: AtomicPtr<Current> = AtomicPtr::new(std::ptr::null_mut());
+
+fn build(mode: Mode, colors: Colors) -> *mut Current {
     let base = match mode {
         Mode::Dark => &DARK,
         Mode::Light => &LIGHT,
     };
-    let _ = CURRENT.set(blend_in(base, &colors));
-    let _ = BACKGROUND.set(colors.background);
+    let current = Current { theme: blend_in(base, &colors), background: colors.background };
+    Box::into_raw(Box::new(current))
+}
+
+/// Fix the theme for this run, in the terminal's own colours where it
+/// told us them. Later calls are ignored; `switch` replaces it.
+pub fn init(mode: Mode, colors: Colors) {
+    let fresh = build(mode, colors);
+    if CURRENT.compare_exchange(std::ptr::null_mut(), fresh, AcqRel, Acquire).is_err() {
+        // SAFETY: never published, so nothing else holds it.
+        drop(unsafe { Box::from_raw(fresh) });
+    }
+}
+
+/// The terminal changed theme while a screen was up.
+pub fn switch(colors: Colors, hint: Option<Mode>) {
+    let mode = colors.background.map(mode_for).or(hint).unwrap_or(get().mode);
+    CURRENT.store(build(mode, colors), Release);
+}
+
+fn current() -> Option<&'static Current> {
+    // SAFETY: only ever set to leaked boxes, never freed once published.
+    unsafe { CURRENT.load(Acquire).as_ref() }
 }
 
 pub fn get() -> &'static Theme {
-    CURRENT.get().unwrap_or(&DARK)
+    current().map_or(&DARK, |c| &c.theme)
 }
 
 /// eyo's theme in the terminal's colours: text and accents from its palette
@@ -256,7 +283,7 @@ pub mod ansi {
     }
 
     fn background() -> Option<[u8; 3]> {
-        *super::BACKGROUND.get()?
+        super::current()?.background
     }
 
     fn blend(from: [u8; 3], to: [u8; 3], t: f32) -> [u8; 3] {
