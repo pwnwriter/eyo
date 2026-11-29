@@ -25,7 +25,7 @@ nix run github:pwnwriter/lsx -- open
 
 | Command          | Replaces          | You get                                                             |
 | :--------------- | :---------------- | :------------------------------------------------------------------ |
-| `eyo`            | `ls`, eza         | Names with Nerd Font icons and git marks in columns; `-L 2` for a tree |
+| `eyo`            | `ls`, eza         | A tree of Nerd Font icons, names and git marks; `-L 2` goes deeper, `-C` puts names side by side |
 | `eyo -g`         | Finder            | A grid of real thumbnails: images, PDF pages, video frames            |
 | `eyo -l` · `-G`  | `ls -l`           | Icons, sizes, kinds and dates · grouped by kind                     |
 | `eyo file.rs`    | `bat`, `less`     | Highlighted source with git change bars in a full-screen reader     |

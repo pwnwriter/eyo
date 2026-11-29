@@ -98,7 +98,7 @@ fn ls(cli: &Cli, tty: bool) -> io::Result<bool> {
     if cli.wants_cat() {
         return view::cat::paths(&ls.paths, &ctx, ls.paging);
     }
-    // The default: names with icons in columns (`-L 2` a tree), text only, quick on any machine.
+    // The default: a tree of icons and names (`-C` side by side), text only, quick on any machine.
     if tty && !ls.plain && !ls.list && !ls.grid && !ls.group {
         icons_for(&cli.display, tty);
         let tree = view::tree::Tree {
@@ -107,6 +107,7 @@ fn ls(cli: &Cli, tty: bool) -> io::Result<bool> {
             ignored: false,
             order: ls.order(),
             bare: true,
+            columns: ls.columns,
         };
         let mut out = writer(tty);
         let ok = view::tree::show(&mut out, &ls.paths, tree)?;

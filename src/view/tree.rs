@@ -23,6 +23,8 @@ pub struct Tree {
     pub order: Order,
     /// Just the entries: no root line, no counts (plain `eyo`).
     pub bare: bool,
+    /// One level side by side, like `ls`, instead of branches.
+    pub columns: bool,
 }
 
 impl Tree {
@@ -34,6 +36,7 @@ impl Tree {
             ignored: true,
             order: Order { key: SortKey::Name, reverse: false },
             bare: false,
+            columns: false,
         }
     }
 }
@@ -86,7 +89,7 @@ fn one(out: &mut impl Write, root: &Path, tree: Tree) -> io::Result<()> {
     let nodes = arrange(walked, tree.order);
 
     let git = Git::new(root);
-    if tree.bare && tree.depth == Some(1) {
+    if tree.columns && tree.depth == Some(1) {
         return columns(out, &nodes, &git);
     }
     let last = lasts(&nodes);
@@ -110,7 +113,6 @@ fn one(out: &mut impl Write, root: &Path, tree: Tree) -> io::Result<()> {
 
         let entry = &node.entry;
         let dir = entry.is_dir();
-        let suffix = if dir { "/" } else { "" };
         let size = if dir || entry.meta.is_none() {
             String::new()
         } else {
@@ -119,7 +121,7 @@ fn one(out: &mut impl Write, root: &Path, tree: Tree) -> io::Result<()> {
         let name = fmt::link(&entry.path, &entry.name);
         let mark = git.mark(&entry.path, dir);
         let (icon, style) = (icons::of(entry), style(entry));
-        writeln!(out, "{subtle}{line}{reset}{icon}{style}{name}{suffix}{reset}{mark}{size}")?;
+        writeln!(out, "{subtle}{line}{reset}{icon}{style}{name}{reset}{mark}{size}")?;
     }
     if tree.bare {
         return Ok(());
@@ -136,13 +138,11 @@ fn columns(out: &mut impl Write, nodes: &[Node], git: &Git) -> io::Result<()> {
         .map(|node| {
             let entry = &node.entry;
             let dir = entry.is_dir();
-            let suffix = if dir { "/" } else { "" };
             let mark = git.mark(&entry.path, dir);
-            let width =
-                icon_w + fmt::visible_width(&entry.name) + suffix.len() + fmt::visible_width(&mark);
+            let width = icon_w + fmt::visible_width(&entry.name) + fmt::visible_width(&mark);
             let name = fmt::link(&entry.path, &entry.name);
             let (icon, style, reset) = (icons::of(entry), style(entry), ansi::RESET);
-            (format!("{icon}{style}{name}{suffix}{reset}{mark}"), width)
+            (format!("{icon}{style}{name}{reset}{mark}"), width)
         })
         .collect();
     let width = usize::from(crate::term::Geometry::detect().cols).max(20);

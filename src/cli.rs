@@ -117,6 +117,10 @@ pub struct Ls {
     #[arg(short = 'g', long, conflicts_with = "list")]
     pub grid: bool,
 
+    /// Names side by side in columns, like plain `ls`, instead of the tree.
+    #[arg(short = 'C', long, conflicts_with_all = ["list", "grid"])]
+    pub columns: bool,
+
     /// Levels the default tree goes down.
     #[arg(short = 'L', long, value_name = "N", default_value_t = 1)]
     pub level: usize,
@@ -553,6 +557,8 @@ mod tests {
         let grid = parse(&["-g", "-L", "3"]).unwrap();
         assert!(grid.ls.grid && grid.ls.level == 3);
         assert_eq!(parse(&[]).unwrap().ls.level, 1);
+        assert!(parse(&["-C"]).unwrap().ls.columns);
+        assert!(parse(&["-C", "-g"]).is_err());
         assert!(parse(&["-g", "-l"]).is_err());
         assert!(matches!(parse(&["jump", "foo", "bar"]).unwrap().command, Some(Command::Jump(_))));
         assert!(matches!(
